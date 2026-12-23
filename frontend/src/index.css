@@ -1,0 +1,311 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-brand: var(--color-brand);
+  --color-brand-secondary: var(--color-brand-secondary);
+  --color-brand-light: var(--color-brand-light);
+  --color-brand-lighter: var(--color-brand-lighter);
+  --color-on-brand: var(--color-on-brand);
+  --color-brand-ink: var(--color-brand-ink);
+  --color-amber-ink: var(--color-amber-ink);
+  --color-green-ink: var(--color-green-ink);
+  --color-blue-ink: var(--color-blue-ink);
+  --color-destructive-ink: var(--color-destructive-ink);
+  --color-destructive-fg: var(--color-destructive-fg);
+  --color-destructive-hover: var(--color-destructive-hover);
+  --color-destructive-top: var(--color-destructive-top);
+  --color-destructive-edge: var(--color-destructive-edge);
+  --color-btn-drop: var(--color-btn-drop);
+  --color-btn-sheen: var(--color-btn-sheen);
+  --color-thumb: var(--color-thumb);
+  --color-blue: var(--color-blue);
+  --color-blue-hover: var(--color-blue-hover);
+  --color-blue-fg: var(--color-blue-fg);
+  --color-amber: var(--color-amber);
+  --color-amber-hover: var(--color-amber-hover);
+  --color-amber-fg: var(--color-amber-fg);
+  --color-green: var(--color-green);
+  --color-green-hover: var(--color-green-hover);
+  --color-green-fg: var(--color-green-fg);
+  --color-smooth-50: var(--color-smooth-50);
+  --color-smooth-100: var(--color-smooth-100);
+  --color-smooth-200: var(--color-smooth-200);
+  --color-smooth-300: var(--color-smooth-300);
+  --color-smooth-400: var(--color-smooth-400);
+  --color-smooth-500: var(--color-smooth-500);
+  --color-smooth-600: var(--color-smooth-600);
+  --color-smooth-700: var(--color-smooth-700);
+  --color-smooth-800: var(--color-smooth-800);
+  --color-smooth-900: var(--color-smooth-900);
+  --color-smooth-950: var(--color-smooth-950);
+  --color-smooth-1000: var(--color-smooth-1000);
+  --color-border: var(--color-border);
+  --color-ring: var(--color-ring);
+  --color-input: var(--color-input);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--color-accent-foreground);
+  --color-accent: var(--color-accent);
+  --color-muted-foreground: var(--color-muted-foreground);
+  --color-muted: var(--color-muted);
+  --color-background: var(--color-background);
+  --color-foreground: var(--color-foreground);
+  --color-primary: var(--color-primary);
+  --color-primary-foreground: var(--color-primary-foreground);
+  --color-secondary: var(--color-secondary);
+  --color-secondary-foreground: var(--color-secondary-foreground);
+  --color-popover-foreground: var(--color-popover-foreground);
+  --color-popover: var(--color-popover);
+  --color-card-foreground: var(--color-card-foreground);
+  --color-card: var(--color-card);
+  --color-success: var(--color-success);
+  --color-success-foreground: var(--color-success-foreground);
+  --color-warning: var(--color-warning);
+  --color-warning-foreground: var(--color-warning-foreground);
+  --color-info: var(--color-info);
+  --color-info-foreground: var(--color-info-foreground);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 6px);
+  --radius-3xl: calc(var(--radius) + 14px);
+}
+
+:root {
+  --color-accent: var(--color-brand);
+  --color-accent-foreground: var(--color-on-brand);
+  --color-brand: oklch(0.58 0.21 264);
+  --color-brand-secondary: oklch(0.51 0.22 264);
+  --color-brand-light: oklch(0.7 0.16 264);
+  --color-brand-lighter: oklch(0.84 0.09 264);
+  --color-on-brand: #ffffff;
+
+  --color-destructive-fg: #ffffff;
+  --color-destructive-hover: color-mix(in oklab, var(--color-destructive) 85%, black);
+  --color-destructive-top: #fd4b4e;
+  --color-destructive-edge: #f61418;
+  --color-btn-drop: rgb(0 0 0 / 0.35);
+  --color-btn-sheen: rgb(255 255 255 / 0.22);
+  --color-thumb: #ffffff;
+
+  --color-blue: oklch(0.56 0.2 256);
+  --color-blue-hover: oklch(0.5 0.2 256);
+  --color-blue-fg: #ffffff;
+  --color-amber: oklch(0.77 0.16 75);
+  --color-amber-hover: oklch(0.71 0.17 70);
+  --color-amber-fg: var(--color-smooth-1000);
+  --color-green: oklch(0.66 0.17 154);
+  --color-green-hover: oklch(0.6 0.18 154);
+  --color-green-fg: #ffffff;
+
+  --color-brand-ink: oklch(0.49 0.21 264);
+  --color-amber-ink: oklch(0.5 0.13 75);
+  --color-green-ink: oklch(0.47 0.15 154);
+  --color-blue-ink: oklch(0.48 0.19 256);
+  --color-destructive-ink: oklch(0.5 0.2 27);
+
+  --color-success: oklch(0.63 0.17 154);
+  --color-success-foreground: #ffffff;
+  --color-warning: oklch(0.74 0.16 75);
+  --color-warning-foreground: var(--color-smooth-1000);
+  --color-info: oklch(0.56 0.2 256);
+  --color-info-foreground: #ffffff;
+
+  --color-smooth-50: oklch(0.985 0.002 260);
+  --color-smooth-100: oklch(0.968 0.003 260);
+  --color-smooth-200: oklch(0.945 0.004 260);
+  --color-smooth-300: oklch(0.905 0.005 260);
+  --color-smooth-400: oklch(0.855 0.006 260);
+  --color-smooth-500: oklch(0.79 0.006 260);
+  --color-smooth-600: oklch(0.71 0.006 260);
+  --color-smooth-700: oklch(0.62 0.006 260);
+  --color-smooth-800: oklch(0.52 0.006 260);
+  --color-smooth-900: oklch(0.42 0.006 260);
+  --color-smooth-950: oklch(0.32 0.006 260);
+  --color-smooth-1000: oklch(0.16 0.006 260);
+
+  --radius: 0.625rem;
+  --color-border: oklch(0.905 0.005 260);
+  --color-input: color-mix(in oklch, var(--color-foreground) 18%, transparent);
+  --color-ring: oklch(0.58 0.21 264);
+  --destructive: oklch(0.577 0.245 27.325);
+
+  --color-background: var(--color-smooth-50);
+  --color-foreground: var(--color-smooth-1000);
+  --color-card: oklch(1 0 0);
+  --color-card-foreground: var(--color-smooth-1000);
+  --color-popover: oklch(1 0 0);
+  --color-popover-foreground: var(--color-smooth-1000);
+  --color-primary: var(--color-smooth-100);
+  --color-primary-foreground: var(--color-smooth-950);
+  --color-secondary: var(--color-smooth-200);
+  --color-secondary-foreground: var(--color-smooth-900);
+  --color-muted: var(--color-smooth-200);
+  --color-muted-foreground: var(--color-smooth-800);
+}
+
+.dark {
+  --color-brand: oklch(0.68 0.19 264);
+  --color-brand-secondary: oklch(0.6 0.2 264);
+  --color-border: color-mix(in oklch, var(--color-foreground) 11%, transparent);
+  --color-input: color-mix(in oklch, var(--color-foreground) 22%, transparent);
+  --destructive: oklch(0.704 0.191 22.216);
+  --color-destructive-fg: oklch(0.18 0 0);
+  --color-thumb: #ffffff;
+
+  --color-blue: oklch(0.6 0.19 256);
+  --color-blue-hover: oklch(0.54 0.2 256);
+  --color-blue-fg: #ffffff;
+  --color-amber: oklch(0.8 0.15 75);
+  --color-amber-hover: oklch(0.85 0.14 72);
+  --color-amber-fg: oklch(0.18 0 0);
+  --color-green: oklch(0.73 0.16 154);
+  --color-green-hover: oklch(0.79 0.15 154);
+  --color-green-fg: oklch(0.18 0 0);
+
+  --color-brand-ink: oklch(0.78 0.15 264);
+  --color-amber-ink: var(--color-amber);
+  --color-green-ink: var(--color-green);
+  --color-blue-ink: oklch(0.74 0.15 256);
+  --color-destructive-ink: var(--destructive);
+
+  --color-success: oklch(0.73 0.16 154);
+  --color-success-foreground: oklch(0.18 0 0);
+  --color-warning: oklch(0.8 0.15 75);
+  --color-warning-foreground: oklch(0.18 0 0);
+  --color-info: oklch(0.64 0.18 256);
+  --color-info-foreground: #ffffff;
+
+  --color-smooth-50: oklch(0.145 0.006 260);
+  --color-smooth-100: oklch(0.19 0.006 260);
+  --color-smooth-200: oklch(0.235 0.006 260);
+  --color-smooth-300: oklch(0.29 0.006 260);
+  --color-smooth-400: oklch(0.35 0.006 260);
+  --color-smooth-500: oklch(0.42 0.006 260);
+  --color-smooth-600: oklch(0.5 0.006 260);
+  --color-smooth-700: oklch(0.59 0.006 260);
+  --color-smooth-800: oklch(0.69 0.006 260);
+  --color-smooth-900: oklch(0.78 0.006 260);
+  --color-smooth-950: oklch(0.88 0.006 260);
+  --color-smooth-1000: oklch(0.965 0.003 260);
+
+  --color-background: var(--color-smooth-50);
+  --color-foreground: var(--color-smooth-1000);
+  --color-card: var(--color-smooth-100);
+  --color-card-foreground: var(--color-smooth-1000);
+  --color-popover: var(--color-smooth-100);
+  --color-popover-foreground: var(--color-smooth-1000);
+  --color-primary: var(--color-smooth-200);
+  --color-primary-foreground: var(--color-smooth-950);
+  --color-secondary: var(--color-smooth-200);
+  --color-secondary-foreground: var(--color-smooth-900);
+  --color-muted: var(--color-smooth-200);
+  --color-muted-foreground: var(--color-smooth-800);
+  --color-ring: oklch(0.68 0.19 264);
+}
+
+@utility focus-ring {
+  &:focus-visible {
+    @apply ring-[3px] ring-ring/45 outline-none;
+  }
+}
+
+@utility state-transition {
+  @apply transition-[background-color,border-color,color,box-shadow] duration-150 ease-out motion-reduce:transition-none;
+}
+
+@utility overlay-surface {
+  --overlay: oklch(0.24 0.01 260);
+  --overlay-raised: oklch(0.3 0.01 260);
+  --overlay-fg: oklch(0.97 0 0);
+  --color-popover: var(--overlay);
+  --color-popover-foreground: var(--overlay-fg);
+  --color-foreground: var(--overlay-fg);
+  --color-background: var(--overlay-raised);
+  --color-card: var(--overlay-raised);
+  --color-card-foreground: var(--overlay-fg);
+  --color-muted: var(--overlay-raised);
+  --color-muted-foreground: oklch(0.8 0 0);
+  --color-secondary: var(--overlay-raised);
+  --color-secondary-foreground: oklch(0.92 0 0);
+  --color-accent: var(--overlay-raised);
+  --color-accent-foreground: oklch(0.99 0 0);
+  --color-border: oklch(1 0 0 / 0.12);
+  --color-input: oklch(1 0 0 / 0.18);
+  --color-ring: oklch(0.82 0 0);
+  --color-destructive-fg: oklch(0.2 0 0);
+  --color-destructive-ink: oklch(0.8 0.13 22);
+  --color-brand-ink: oklch(0.82 0.13 264);
+  --color-green-ink: oklch(0.82 0.15 154);
+  --color-amber-ink: oklch(0.86 0.14 80);
+  --color-blue-ink: oklch(0.8 0.11 256);
+  color-scheme: dark;
+  box-shadow:
+    inset 0 1px 0 oklch(1 0 0 / 0.08),
+    0 0 0 1px oklch(0 0 0 / 0.2),
+    0 12px 32px -8px oklch(0 0 0 / 0.35);
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+}
+
+#root {
+  min-height: 100vh;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+/* App canvas: one restrained ambient layer keeps dense operational data calm. */
+.app-canvas {
+  position: relative;
+  isolation: isolate;
+}
+
+.app-canvas::before {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  background:
+    radial-gradient(60rem 32rem at 8% -8%, color-mix(in oklch, var(--color-brand) 11%, transparent), transparent 70%),
+    radial-gradient(48rem 28rem at 96% 4%, color-mix(in oklch, var(--color-blue) 8%, transparent), transparent 72%),
+    linear-gradient(to bottom, transparent, color-mix(in oklch, var(--color-background) 80%, transparent));
+  content: "";
+  pointer-events: none;
+}
+
+.surface-card {
+  border: 1px solid color-mix(in oklch, var(--color-border) 82%, transparent);
+  border-radius: var(--radius-2xl);
+  background: color-mix(in oklch, var(--color-card) 92%, transparent);
+  box-shadow:
+    0 1px 2px oklch(0 0 0 / 0.03),
+    0 16px 40px -28px oklch(0.2 0.02 260 / 0.28);
+  backdrop-filter: blur(18px);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* SmoothUI form input polish */
+.smooth-input {
+  @apply w-full rounded-lg border border-input bg-card px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground/70 state-transition focus-ring;
+}
+.smooth-select {
+  @apply rounded-lg border border-input bg-card px-2.5 py-2 text-xs text-foreground state-transition focus-ring;
+}

@@ -1,0 +1,75 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-antigravity}
+      POSTGRES_USER: ${POSTGRES_USER:-antigravity}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-antigravity_secret}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-antigravity}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.backend
+    restart: unless-stopped
+    shm_size: "2gb"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-antigravity}:${POSTGRES_PASSWORD:-antigravity_secret}@postgres:5432/${POSTGRES_DB:-antigravity}
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${SECRET_KEY:-}
+      DATA_DIR: /app/data
+      SCREENSHOTS_DIR: /app/data/screenshots
+      PROFILES_DIR: /app/data/profiles
+      DEFAULT_RECHECK_INTERVAL_HOURS: ${DEFAULT_RECHECK_INTERVAL_HOURS:-24}
+      DEFAULT_APPEAL_COOLDOWN_HOURS: ${DEFAULT_APPEAL_COOLDOWN_HOURS:-24}
+      DEFAULT_SCREENSHOT_POLICY: ${DEFAULT_SCREENSHOT_POLICY:-every_check}
+      DEFAULT_APPEAL_MODE: ${DEFAULT_APPEAL_MODE:-browser_hybrid}
+      DEFAULT_PROXY_URL: ${DEFAULT_PROXY_URL:-}
+      HTTP_CONCURRENCY: ${HTTP_CONCURRENCY:-20}
+      BROWSER_CONCURRENCY: ${BROWSER_CONCURRENCY:-3}
+      NOVNC_PUBLIC_BASE_URL: ${NOVNC_PUBLIC_BASE_URL:-http://127.0.0.1:6080}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:8080,http://localhost:8080}
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:8000:8000"
+      - "${BIND_HOST:-127.0.0.1}:6080-6085:6080-6085"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:8080:80"
+
+volumes:
+  pg_data:
+  redis_data:

@@ -1,0 +1,71 @@
+# 本地环境与密钥（保留可提交的示例配置）
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
+# 运行时数据：数据库、加密密钥、截图与浏览器 Profile
+data/*
+!data/screenshots/
+!data/profiles/
+!data/.gitkeep
+data/screenshots/*
+!data/screenshots/.gitkeep
+data/profiles/*
+!data/profiles/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+.Python
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Node.js / Vite / TypeScript
+node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/.eslintcache
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# 通用构建、缓存与日志产物
+dist/
+build/
+coverage/
+.cache/
+logs/
+tmp/
+*.log
+
+# 编辑器与操作系统文件
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+.history/

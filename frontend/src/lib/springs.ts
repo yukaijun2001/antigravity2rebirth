@@ -33,9 +33,3 @@ export const spring = {
     type: "spring" as const,
   },
 } as const;
-
-/** Safety timeout (ms) for deferred unmount after an exit tween. */
-export const exitFallbackMs = (tier: { exit: { duration: number } }) =>
-  Math.round(tier.exit.duration * 1000) + 100;
-
-export type SpringTier = keyof typeof spring;

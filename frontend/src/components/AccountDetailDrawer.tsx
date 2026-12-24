@@ -1,7 +1,16 @@
-import React, { useEffect, useState } from "react";
-import { X, KeyRound, Play, RefreshCw, Save, Camera, ShieldAlert, Chrome } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { AlertCircle, X, KeyRound, Play, RefreshCw, Save, Camera, ShieldAlert, Chrome, Trash2 } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 import { api } from "../api/client";
-import type { AccountDetail, AccountGroup, ProxyEndpoint, TotpPreview } from "../types";
+import type { AccountDetail, AccountGroup, ProxyEndpoint } from "../types";
+import { canAppeal } from "../lib/account-state";
+import { cn } from "../lib/utils";
+import { useLiveTotp } from "../hooks/useLiveTotp";
+import type {
+  OperationAction,
+  OperationRequest,
+  OperationTask,
+} from "../lib/operations";
 import { AppealStateBadge, OfficialStateBadge, TaskStatusBadge, formatDateTime } from "./StatusBadge";
 import BorderBeam from "./smoothui/border-beam";
 import Drawer from "./smoothui/drawer";
@@ -10,19 +19,31 @@ import SmoothButton from "./smoothui/smooth-button";
 import { toast } from "./smoothui/toast";
 import { Accordion } from "./interior/accordion";
 import { CopyButton } from "./interior/copy-button";
+import { HoldToConfirm } from "./interior/hold-to-confirm";
 import { Lightbox } from "./interior/lightbox";
 
 interface Props {
   accountId: number | null;
   onClose: () => void;
+  operation: OperationTask | null;
+  onTriggerOperation: (request: OperationRequest) => void | Promise<void>;
   onUpdated: () => void;
   groups: AccountGroup[];
   proxies: ProxyEndpoint[];
 }
 
-export const AccountDetailDrawer: React.FC<Props> = ({ accountId, onClose, onUpdated, groups, proxies }) => {
+export const AccountDetailDrawer: React.FC<Props> = ({
+  accountId,
+  onClose,
+  operation,
+  onTriggerOperation,
+  onUpdated,
+  groups,
+  proxies,
+}) => {
+  const shouldReduceMotion = useReducedMotion();
   const [detail, setDetail] = useState<AccountDetail | null>(null);
-  const [totp, setTotp] = useState<TotpPreview | null>(null);
+  const [totpEpoch, setTotpEpoch] = useState(0);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -50,15 +71,6 @@ export const AccountDetailDrawer: React.FC<Props> = ({ accountId, onClose, onUpd
       setAppealMode(d.account.appeal_mode || "");
       setScreenshotPolicy(d.account.screenshot_policy || "");
       setNotes(d.account.notes || "");
-      if (d.account.has_totp_secret) {
-        try {
-          setTotp(await api.getAccountTotp(id));
-        } catch {
-          setTotp(null);
-        }
-      } else {
-        setTotp(null);
-      }
     } finally {
       setLoading(false);
     }
@@ -75,6 +87,43 @@ export const AccountDetailDrawer: React.FC<Props> = ({ accountId, onClose, onUpd
       setDetail(null);
     }
   }, [accountId]);
+
+  const operationId =
+    accountId !== null &&
+    operation?.items.some((item) => item.accountId === accountId)
+      ? operation.id
+      : null;
+  const operationPhase = operationId ? operation?.phase ?? null : null;
+
+  useEffect(() => {
+    if (accountId !== null && operationId && operationPhase) {
+      void loadDetail(accountId);
+    }
+    // Only reload when this account's operation changes phase, not on every poll.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountId, operationId, operationPhase]);
+
+  const hasTotp =
+    accountId !== null &&
+    detail !== null &&
+    detail.account.id === accountId &&
+    detail.account.has_totp_secret;
+
+  const fetchAccountTotp = useCallback(async () => {
+    if (accountId === null) {
+      throw new Error("未选择账号");
+    }
+    return api.getAccountTotp(accountId);
+  }, [accountId]);
+
+  const liveTotp = useLiveTotp({
+    enabled: hasTotp,
+    fetcher: fetchAccountTotp,
+    resetKey:
+      accountId === null || detail === null
+        ? "idle"
+        : `${accountId}:${detail.account.totp_secret_masked ?? ""}:${totpEpoch}`,
+  });
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,6 +150,7 @@ export const AccountDetailDrawer: React.FC<Props> = ({ accountId, onClose, onUpd
       setMsg("已保存账号配置");
       toast.success("已保存账号配置");
       await loadDetail(accountId);
+      setTotpEpoch((epoch) => epoch + 1);
       onUpdated();
     } catch (err) {
       const errText = err instanceof Error ? err.message : String(err);
@@ -111,13 +161,58 @@ export const AccountDetailDrawer: React.FC<Props> = ({ accountId, onClose, onUpd
     }
   };
 
-  const triggerAction = async (action: "check" | "check_and_appeal" | "appeal_only" | "login_only", forceAppeal = false) => {
+  const deleteScreenshot = async (id: number) => {
     if (accountId === null) return;
-    await api.triggerTasks({ account_ids: [accountId], action, force_appeal: forceAppeal });
-    setMsg(`已加入任务队列 (${action})`);
-    toast.info(`已派发任务 (${action})`);
-    onUpdated();
-    setTimeout(() => loadDetail(accountId), 1200);
+    try {
+      await api.deleteScreenshot(id);
+      toast.success("截图已删除");
+      await loadDetail(accountId);
+      onUpdated();
+    } catch (err) {
+      toast.error("删除截图失败", {
+        description: err instanceof Error ? err.message : "请稍后重试",
+      });
+    }
+  };
+
+  const deleteAppeal = async (id: number) => {
+    if (accountId === null) return;
+    try {
+      await api.deleteAppeal(id);
+      toast.success("申诉回执已删除");
+      await loadDetail(accountId);
+      onUpdated();
+    } catch (err) {
+      toast.error("删除申诉回执失败", {
+        description: err instanceof Error ? err.message : "请稍后重试",
+      });
+    }
+  };
+
+  const deleteRun = async (id: number) => {
+    if (accountId === null) return;
+    try {
+      await api.deleteRun(id);
+      toast.success("执行日志已删除");
+      await loadDetail(accountId);
+      onUpdated();
+    } catch (err) {
+      toast.error("删除执行日志失败", {
+        description: err instanceof Error ? err.message : "请稍后重试",
+      });
+    }
+  };
+
+  const triggerAction = (
+    action: OperationAction,
+    forceAppeal = false
+  ) => {
+    if (accountId === null) return;
+    void onTriggerOperation({
+      action,
+      targets: [{ accountId, email: detail?.account.email }],
+      forceAppeal,
+    });
   };
 
   return (
@@ -151,7 +246,10 @@ export const AccountDetailDrawer: React.FC<Props> = ({ accountId, onClose, onUpd
               {detail && (
                 <div className="flex flex-wrap gap-1.5 mt-2">
                   <OfficialStateBadge state={detail.account.official_state} />
-                  <AppealStateBadge state={detail.account.appeal_state} />
+                  <AppealStateBadge
+                    officialState={detail.account.official_state}
+                    state={detail.account.appeal_state}
+                  />
                   <TaskStatusBadge status={detail.account.task_status} />
                 </div>
               )}
@@ -182,24 +280,28 @@ export const AccountDetailDrawer: React.FC<Props> = ({ accountId, onClose, onUpd
                 >
                   <RefreshCw className="w-3.5 h-3.5" /> 立即 HTTP 验活
                 </SmoothButton>
-                <SmoothButton
-                  type="button"
-                  variant="candy"
-                  color="accent"
-                  size="xs"
-                  onClick={() => triggerAction("check_and_appeal")}
-                >
-                  <Play className="w-3.5 h-3.5" /> 验活并自动申诉
-                </SmoothButton>
-                <SmoothButton
-                  type="button"
-                  variant="soft"
-                  color="amber"
-                  size="xs"
-                  onClick={() => triggerAction("appeal_only", true)}
-                >
-                  <ShieldAlert className="w-3.5 h-3.5" /> 强制提交申诉
-                </SmoothButton>
+                {canAppeal(detail.account.official_state) && (
+                  <>
+                    <SmoothButton
+                      type="button"
+                      variant="candy"
+                      color="accent"
+                      size="xs"
+                      onClick={() => triggerAction("check_and_appeal")}
+                    >
+                      <Play className="w-3.5 h-3.5" /> 验活并自动申诉
+                    </SmoothButton>
+                    <SmoothButton
+                      type="button"
+                      variant="soft"
+                      color="amber"
+                      size="xs"
+                      onClick={() => triggerAction("appeal_only", true)}
+                    >
+                      <ShieldAlert className="w-3.5 h-3.5" /> 强制提交申诉
+                    </SmoothButton>
+                  </>
+                )}
                 <SmoothButton
                   type="button"
                   variant="outline"
@@ -209,10 +311,15 @@ export const AccountDetailDrawer: React.FC<Props> = ({ accountId, onClose, onUpd
                   <Chrome className="w-3.5 h-3.5" /> 有头 Chrome 重登
                 </SmoothButton>
               </div>
+              {detail.account.official_state === "UNKNOWN" && (
+                <div className="text-[11px] text-muted-foreground">
+                  尚未探测官方状态：先执行一次 HTTP 验活，确认是否封禁后再决定是否需要申诉。
+                </div>
+              )}
 
               {/* Live TOTP card */}
               <BorderBeam
-                active={Boolean(totp)}
+                active={Boolean(liveTotp.totp)}
                 radius={14}
                 duration={6}
                 colorFrom="#6366f1"
@@ -233,34 +340,98 @@ export const AccountDetailDrawer: React.FC<Props> = ({ accountId, onClose, onUpd
                       </div>
                     </div>
                   </div>
-                  {totp && accountId !== null && (
+                  {hasTotp && (
                     <div className="flex items-center gap-2">
-                      <span className="text-xl font-bold tracking-[0.18em] mono text-foreground tabular-nums">
-                        {totp.code}
-                      </span>
-                      <span className="text-xs text-muted-foreground mono tabular-nums">{totp.remaining_seconds}s</span>
-                      <CopyButton
-                        className="h-7 gap-1 px-2 text-[11px]"
-                        copiedLabel="已复制"
-                        label="复制"
-                        value={totp.code}
-                      />
-                      <SmoothButton
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        onClick={() => api.getAccountTotp(accountId).then(setTotp)}
-                        title="刷新 6 位动态码"
-                        className="size-7"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                      </SmoothButton>
+                      {liveTotp.totp ? (
+                        <>
+                          <motion.span
+                            animate={{ filter: "blur(0px)", opacity: 1, y: 0 }}
+                            aria-label={`当前动态码 ${liveTotp.totp.code.split("").join(" ")}`}
+                            className={cn(
+                              "text-xl font-bold tracking-[0.18em] mono text-foreground tabular-nums transition-opacity duration-200",
+                              liveTotp.error && "opacity-40"
+                            )}
+                            initial={
+                              shouldReduceMotion
+                                ? false
+                                : { filter: "blur(4px)", opacity: 0, y: 4 }
+                            }
+                            key={liveTotp.totp.code}
+                            transition={{ duration: 0.24, ease: "easeOut" }}
+                          >
+                            {liveTotp.totp.code}
+                          </motion.span>
+                          <span
+                            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground mono tabular-nums"
+                            title="到期后自动获取新动态码"
+                          >
+                            <span
+                              className={cn(
+                                "size-1.5 rounded-full transition-colors duration-300 motion-reduce:animate-none",
+                                liveTotp.syncing
+                                  ? "animate-pulse bg-brand"
+                                  : liveTotp.error
+                                    ? "bg-rose-500"
+                                    : liveTotp.remaining <= 5
+                                      ? "bg-amber-500"
+                                      : "bg-emerald-500"
+                              )}
+                            />
+                            {liveTotp.syncing
+                              ? "刷新中…"
+                              : liveTotp.error
+                                ? liveTotp.retrying
+                                  ? "自动重试中…"
+                                  : "刷新失败"
+                                : `${liveTotp.remaining}s 后自动刷新`}
+                          </span>
+                          <CopyButton
+                            className="h-7 gap-1 px-2 text-[11px]"
+                            copiedLabel="已复制"
+                            label="复制"
+                            value={liveTotp.totp.code}
+                          />
+                        </>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <span
+                            className={cn(
+                              "size-1.5 rounded-full motion-reduce:animate-none",
+                              liveTotp.error
+                                ? liveTotp.retrying
+                                  ? "animate-pulse bg-rose-500"
+                                  : "bg-rose-500"
+                                : "animate-pulse bg-brand"
+                            )}
+                          />
+                          {liveTotp.error
+                            ? liveTotp.retrying
+                              ? "动态码获取失败，正在自动重试…"
+                              : "动态码获取失败"
+                            : "正在获取实时动态码…"}
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>
-                {totp && (
+                {liveTotp.totp && (
                   <div className="mt-3">
-                    <Progress value={(totp.remaining_seconds / (totp.interval || 30)) * 100} size="sm" />
+                    <Progress
+                      value={
+                        (liveTotp.remaining / (liveTotp.totp.interval || 30)) *
+                        100
+                      }
+                      size="sm"
+                    />
+                  </div>
+                )}
+                {hasTotp && liveTotp.error && (
+                  <div className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-rose-600 dark:text-rose-400">
+                    <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                    <span className="min-w-0 break-words">
+                      动态码自动刷新异常：{liveTotp.error}
+                      {liveTotp.retrying ? "（正在自动重试）" : ""}
+                    </span>
                   </div>
                 )}
               </BorderBeam>
@@ -391,18 +562,35 @@ export const AccountDetailDrawer: React.FC<Props> = ({ accountId, onClose, onUpd
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     {detail.screenshots.map((s) => (
-                      <button
+                      <div
                         key={s.id}
-                        type="button"
-                        onClick={() => setPreviewImg(s.url)}
-                        className="group text-left rounded-xl border border-border bg-card overflow-hidden hover:border-brand transition shadow-xs"
+                        className="group rounded-xl border border-border bg-card overflow-hidden hover:border-brand transition shadow-xs"
                       >
-                        <img src={s.url} alt={s.event_type} className="w-full h-24 object-cover bg-muted group-hover:scale-[1.03] transition-transform duration-200" />
-                        <div className="p-2">
-                          <div className="text-[11px] font-medium text-foreground truncate">{s.event_type}</div>
-                          <div className="text-[10px] text-muted-foreground">{formatDateTime(s.created_at)}</div>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewImg(s.url)}
+                          className="block w-full text-left focus-ring"
+                          aria-label={`预览 ${s.event_type} 截图`}
+                        >
+                          <img src={s.url} alt={s.event_type} className="w-full h-24 object-cover bg-muted group-hover:scale-[1.03] transition-transform duration-200" />
+                        </button>
+                        <div className="flex items-center justify-between gap-1.5 p-2">
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-medium text-foreground truncate">{s.event_type}</div>
+                            <div className="text-[10px] text-muted-foreground">{formatDateTime(s.created_at)}</div>
+                          </div>
+                          <HoldToConfirm
+                            confirmLabel="已删除"
+                            duration={900}
+                            onConfirm={() => void deleteScreenshot(s.id)}
+                            resetAfter={800}
+                            size="xs"
+                            className="shrink-0 px-2"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </HoldToConfirm>
                         </div>
-                      </button>
+                      </div>
                     ))}
                   </div>
                 )}
@@ -416,14 +604,26 @@ export const AccountDetailDrawer: React.FC<Props> = ({ accountId, onClose, onUpd
                 ) : (
                   <div className="space-y-2">
                     {detail.appeals.map((ap) => (
-                      <div key={ap.id} className="rounded-xl border border-border bg-primary/40 p-2.5 text-xs flex flex-wrap justify-between gap-2">
-                        <div>
+                      <div key={ap.id} className="rounded-xl border border-border bg-primary/40 p-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
                           <span className="font-medium text-foreground">outcome={ap.outcome_raw ?? "?"} ({ap.outcome_ui})</span>
                           <span className="text-muted-foreground mx-1.5">·</span>
                           <span className="text-muted-foreground">{ap.mode}</span>
                           {ap.egress_ip && <span className="text-muted-foreground ml-2 mono">IP: {ap.egress_ip}</span>}
                         </div>
-                        <div className="text-muted-foreground">{formatDateTime(ap.requested_at)}</div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-muted-foreground">{formatDateTime(ap.requested_at)}</span>
+                          <HoldToConfirm
+                            confirmLabel="已删除"
+                            duration={900}
+                            onConfirm={() => void deleteAppeal(ap.id)}
+                            resetAfter={800}
+                            size="xs"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            删除
+                          </HoldToConfirm>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -442,6 +642,18 @@ export const AccountDetailDrawer: React.FC<Props> = ({ accountId, onClose, onUpd
                     defaultOpen={detail.runs[0] ? [String(detail.runs[0].id)] : []}
                     items={detail.runs.map((r) => ({
                       id: String(r.id),
+                      actions: (
+                        <HoldToConfirm
+                          confirmLabel="已删除"
+                          duration={900}
+                          onConfirm={() => void deleteRun(r.id)}
+                          resetAfter={800}
+                          size="xs"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          删除
+                        </HoldToConfirm>
+                      ),
                       title: (
                         <span className="inline-flex items-center gap-2">
                           <span className="font-medium">{r.run_type}</span>

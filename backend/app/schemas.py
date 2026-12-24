@@ -197,6 +197,18 @@ class TaskTriggerRequest(BaseModel):
     force_browser_login: bool = False
 
 
+class TaskTriggerAllRequest(BaseModel):
+    action: str = Field(default="check_and_appeal")  # check | check_and_appeal | appeal_only | login_only
+    force_appeal: bool = False
+    force_browser_login: bool = False
+
+
+class RunScreenshotOut(BaseModel):
+    id: int
+    event_type: str
+    note: str | None = None
+
+
 class CheckRunOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -221,8 +233,18 @@ class CheckRunOut(BaseModel):
     error_message: str | None
     log_lines: str | None
     screenshot_ids: list[int] = []
+    screenshots: list[RunScreenshotOut] = []
+    appeal_submitted: bool = False
+    appeal_skip_reason: str | None = None
+    takeover_id: int | None = None
     started_at: datetime
     finished_at: datetime | None
+
+
+class BatchRunsDeltaOut(BaseModel):
+    server_time: datetime
+    runs: list[CheckRunOut]
+    has_more: bool = False
 
 
 class AppealEventOut(BaseModel):
@@ -250,6 +272,7 @@ class ScreenshotOut(BaseModel):
 
     id: int
     account_id: int
+    account_email: str | None = None
     run_id: int | None
     event_type: str
     file_name: str
@@ -292,6 +315,138 @@ class SystemSettingsSchema(BaseModel):
     browser_concurrency: int = Field(ge=1, le=20)
     scheduler_enabled: bool
     novnc_public_base_url: str
+    # Resource autoscaling policy: all have defaults so older clients that only
+    # send legacy settings fields keep working.
+    resource_autoscale_enabled: bool = True
+    resource_check_interval_seconds: int = Field(default=60, ge=30, le=3600)
+    resource_memory_base_mb: int = Field(default=3072, ge=2048, le=65536)
+    resource_memory_per_1000_accounts_mb: int = Field(default=2048, ge=0, le=65536)
+    resource_browser_memory_mb: int = Field(default=512, ge=128, le=8192)
+    resource_max_host_memory_percent: int = Field(default=70, ge=20, le=90)
+    resource_disk_high_watermark_percent: int = Field(default=80, ge=50, le=95)
+    resource_disk_target_percent: int = Field(default=65, ge=30, le=90)
+    resource_disk_expand_step_gb: int = Field(default=10, ge=1, le=4096)
+
+
+class ResourceHostOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    total_bytes: int = 0
+    available_bytes: int = 0
+    used_percent: float = 0.0
+    memory_budget_bytes: int = 0
+    memory_percent_limit: int = 0
+
+
+class ResourceContainerOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    service: str = ""
+    container_id: str | None = None
+    current_mb: float = 0.0
+    target_mb: float = 0.0
+    target_applied_mb: float = 0.0
+    state: str = "unknown"
+    message: str = ""
+
+
+class ResourceMemoryOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    raw_target_total_mb: float = 0.0
+    target_total_mb: float = 0.0
+    applied_total_mb: float = 0.0
+    budget_capped: bool = False
+    state: str = "standby"
+    message: str = ""
+    containers: list[ResourceContainerOut] = Field(default_factory=list)
+
+
+class ResourceShmOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    current_gb: float = 0.0
+    desired_gb: float = 0.0
+    state: str = "standby"
+    message: str = ""
+
+
+class ResourceFilesystemOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str = ""
+    path: str = ""
+    mountpoint: str = ""
+    source: str = ""
+    fs_type: str = ""
+    total_bytes: int = 0
+    used_bytes: int = 0
+    free_bytes: int = 0
+    used_percent: float = 0.0
+    status: str = "unknown"
+    expanded: bool = False
+    added_bytes: int = 0
+    message: str = ""
+
+
+class ResourceStorageOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    state: str = "standby"
+    message: str = ""
+    high_watermark_percent: float = 0.0
+    target_percent: float = 0.0
+    expand_step_gb: float = 0.0
+    filesystems: list[ResourceFilesystemOut] = Field(default_factory=list)
+
+
+class ResourceEventOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    time: str = ""
+    level: str = "info"
+    message: str = ""
+
+
+class ResourceStatusOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    schema_version: int = 1
+    available: bool = False
+    stale: bool = False
+    mode: str = "standby"
+    state: str = "standby"
+    message: str = ""
+    hostname: str | None = None
+    generated_at: str | None = None
+    next_check_at: str | None = None
+    account_count: int | None = None
+    dry_run: bool = False
+    host: ResourceHostOut = Field(default_factory=ResourceHostOut)
+    memory: ResourceMemoryOut = Field(default_factory=ResourceMemoryOut)
+    shm: ResourceShmOut = Field(default_factory=ResourceShmOut)
+    storage: ResourceStorageOut = Field(default_factory=ResourceStorageOut)
+    policy: dict[str, Any] = Field(default_factory=dict)
+    actions: list[str] = Field(default_factory=list)
+    events: list[ResourceEventOut] = Field(default_factory=list)
+
+
+class ResourceReconcileResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    requested: bool
+    message: str
+
+
+class ResourceActivityOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    active_task_count: int
+    queued_count: int
+    running_count: int
+    waiting_captcha_count: int
+    active_takeover_count: int
+    safe_to_recreate: bool
 
 
 class DashboardSummary(BaseModel):

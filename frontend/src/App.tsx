@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Activity,
@@ -10,6 +10,7 @@ import {
   Globe,
   History,
   Image as ImageIcon,
+  LogOut,
   MonitorPlay,
   Play,
   RefreshCw,
@@ -25,6 +26,7 @@ import { api } from "./api/client";
 import { AccountDetailDrawer } from "./components/AccountDetailDrawer";
 import { ImportModal } from "./components/ImportModal";
 import { NoVncModal } from "./components/NoVncModal";
+import { OperationResultDialog } from "./components/OperationResultDialog";
 import {
   AppealStateBadge,
   OfficialStateBadge,
@@ -35,11 +37,7 @@ import Badge, { StatusDot } from "./components/smoothui/badge";
 import BorderBeam from "./components/smoothui/border-beam";
 import CountBadge from "./components/smoothui/count-badge";
 import PriceFlow from "./components/smoothui/price-flow";
-import ShimmerSweep from "./components/smoothui/shimmer-sweep";
 import SmoothButton from "./components/smoothui/smooth-button";
-import ThemeToggle, {
-  type ThemeToggleValue,
-} from "./components/smoothui/theme-toggle";
 import {
   TabsIndicator,
   TabsList,
@@ -47,6 +45,8 @@ import {
   TabsTab,
 } from "./components/smoothui/tabs";
 import { toast } from "./components/smoothui/toast";
+import { PixelToggle } from "./components/pixel-toggle/PixelToggle";
+import { LiquidCallCta } from "./components/liquid-call-cta/LiquidCallCta";
 import { ProxiesAndGroupsPage } from "./pages/ProxiesAndGroupsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { CollapsibleBanner } from "./components/interior/collapsible-banner";
@@ -58,6 +58,9 @@ import { Dropdown } from "./components/interior/dropdown";
 import { HoldToConfirm } from "./components/interior/hold-to-confirm";
 import { Lightbox } from "./components/interior/lightbox";
 import { Pagination } from "./components/interior/pagination";
+import { canAppeal, primaryActionFor } from "./lib/account-state";
+import type { OperationAction, OperationItem } from "./lib/operations";
+import { useOperationRunner } from "./hooks/useOperationRunner";
 import type {
   AccountGroup,
   AccountItem,
@@ -69,7 +72,16 @@ import type {
 } from "./types";
 
 type NavTab = "accounts" | "takeovers" | "proxies" | "evidence" | "settings";
+type ThemeMode = "light" | "dark" | "system";
 type StatTone = "brand" | "green" | "blue" | "amber" | "destructive";
+
+const NAV_TABS: NavTab[] = [
+  "accounts",
+  "takeovers",
+  "proxies",
+  "evidence",
+  "settings",
+];
 
 const PAGE_TRANSITION = {
   duration: 0.22,
@@ -107,7 +119,7 @@ const TONE_STYLES: Record<
   },
 };
 
-function getStoredTheme(): ThemeToggleValue {
+function getStoredTheme(): ThemeMode {
   if (typeof window === "undefined") return "light";
   const stored = window.localStorage.getItem("ag-theme");
   return stored === "light" || stored === "dark" || stored === "system"
@@ -115,9 +127,30 @@ function getStoredTheme(): ThemeToggleValue {
     : "light";
 }
 
-export default function App() {
-  const [tab, setTab] = useState<NavTab>("accounts");
-  const [theme, setTheme] = useState<ThemeToggleValue>(getStoredTheme);
+function getInitialTab(): NavTab {
+  if (typeof window === "undefined") return "accounts";
+  const requested = new URLSearchParams(window.location.search).get("tab");
+  return NAV_TABS.includes(requested as NavTab)
+    ? (requested as NavTab)
+    : "accounts";
+}
+
+function shouldOpenImport(): boolean {
+  if (typeof window === "undefined") return false;
+  return new URLSearchParams(window.location.search).get("import") === "1";
+}
+
+export default function App({
+  onHome,
+  onLogout,
+  username,
+}: {
+  onHome?: () => void;
+  onLogout?: () => void | Promise<void>;
+  username?: string | null;
+}) {
+  const [tab, setTab] = useState<NavTab>(getInitialTab);
+  const [theme, setTheme] = useState<ThemeMode>(getStoredTheme);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [chromeReady, setChromeReady] = useState<boolean | null>(null);
 
@@ -139,7 +172,7 @@ export default function App() {
   const [screenshots, setScreenshots] = useState<ScreenshotItem[]>([]);
 
   // Modals / Drawers
-  const [importOpen, setImportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(shouldOpenImport);
   const [detailAccountId, setDetailAccountId] = useState<number | null>(null);
   const [activeTakeover, setActiveTakeover] =
     useState<TakeoverSession | null>(null);
@@ -251,24 +284,64 @@ export default function App() {
     );
   };
 
+  const { operation, runOperation, closeOperation, hasPending } =
+    useOperationRunner(refreshAll);
+
   const runBatchAction = async (
-    action: "check" | "check_and_appeal" | "appeal_only",
+    action: OperationAction,
     ids?: number[]
   ) => {
     const targetIds = ids ?? selectedIds;
     if (targetIds.length === 0) return;
-    try {
-      const res = await api.triggerTasks({ account_ids: targetIds, action });
-      toast.success(`已派发 ${res.queued_count} 个账号任务`, {
-        description: action === "check" ? "HTTP 验活" : "验活并提交申诉",
-      });
-      setSelectedIds([]);
-      await refreshAll();
-    } catch (err) {
-      toast.error("任务派发失败", {
-        description: err instanceof Error ? err.message : "请稍后重试",
-      });
-    }
+    const emails = new Map(accounts.map((account) => [account.id, account.email]));
+    setSelectedIds([]);
+    await runOperation({
+      action,
+      targets: targetIds.map((accountId) => ({
+        accountId,
+        email: emails.get(accountId),
+      })),
+    });
+  };
+
+  const runAllAccounts = async () => {
+    setSelectedIds([]);
+    await runOperation({
+      action: "check_and_appeal",
+      targets: [],
+      scope: "all",
+    });
+  };
+
+  const handleOpenAccountFromOperation = (accountId: number) => {
+    closeOperation();
+    setDetailAccountId(accountId);
+  };
+
+  const handleOpenTakeoverFromOperation = (item: OperationItem) => {
+    closeOperation();
+    void (async () => {
+      const findActive = (rows: TakeoverSession[]) =>
+        rows.find(
+          (session) =>
+            (item.takeoverId !== null && session.id === item.takeoverId) ||
+            (session.account_id === item.accountId &&
+              (session.status === "WAITING" || session.status === "IN_PROGRESS"))
+        );
+      let session = findActive(takeovers);
+      if (!session) {
+        try {
+          session = findActive(await api.listTakeovers(true));
+        } catch {
+          session = undefined;
+        }
+      }
+      if (session) {
+        setActiveTakeover(session);
+      } else {
+        toast.info("人工接管会话尚未就绪，请稍候重试");
+      }
+    })();
   };
 
   const handleDeleteAccount = async (id: number, email: string) => {
@@ -278,6 +351,91 @@ export default function App() {
       await refreshAll();
     } catch (err) {
       toast.error("删除失败", {
+        description: err instanceof Error ? err.message : "请稍后重试",
+      });
+    }
+  };
+
+  const handleDeleteScreenshot = async (shot: ScreenshotItem) => {
+    try {
+      await api.deleteScreenshot(shot.id);
+      setScreenshots((prev) => prev.filter((item) => item.id !== shot.id));
+      toast.success("截图已删除", {
+        description: shot.account_email || shot.event_type,
+      });
+      await refreshAll();
+    } catch (err) {
+      toast.error("删除截图失败", {
+        description: err instanceof Error ? err.message : "请稍后重试",
+      });
+    }
+  };
+
+  const handleClearScreenshots = async () => {
+    try {
+      const res = await api.clearScreenshots({});
+      setScreenshots([]);
+      toast.success(`已清理 ${res.deleted} 张截图`, {
+        description: res.files_removed ? `同步移除 ${res.files_removed} 个文件` : undefined,
+      });
+      await refreshAll();
+    } catch (err) {
+      toast.error("清理截图失败", {
+        description: err instanceof Error ? err.message : "请稍后重试",
+      });
+    }
+  };
+
+  const handleDeleteRun = async (run: CheckRun) => {
+    try {
+      await api.deleteRun(run.id);
+      setRuns((prev) => prev.filter((item) => item.id !== run.id));
+      toast.success("执行流水已删除", {
+        description: run.account_email || `#${run.account_id}`,
+      });
+      await refreshAll();
+    } catch (err) {
+      toast.error("删除流水失败", {
+        description: err instanceof Error ? err.message : "请稍后重试",
+      });
+    }
+  };
+
+  const handleClearRuns = async () => {
+    try {
+      const res = await api.clearRuns({});
+      setRuns((prev) => prev.filter((r) => r.status === "RUNNING" || r.status === "WAITING_CAPTCHA"));
+      toast.success(`已清理 ${res.deleted} 条执行流水`);
+      await refreshAll();
+    } catch (err) {
+      toast.error("清理流水失败", {
+        description: err instanceof Error ? err.message : "请稍后重试",
+      });
+    }
+  };
+
+  const handleDeleteTakeover = async (tk: TakeoverSession) => {
+    try {
+      await api.deleteTakeover(tk.id);
+      setTakeovers((prev) => prev.filter((item) => item.id !== tk.id));
+      toast.success("接管记录已删除", {
+        description: tk.account_email || `账号 #${tk.account_id}`,
+      });
+      await refreshAll();
+    } catch (err) {
+      toast.error("删除接管记录失败", {
+        description: err instanceof Error ? err.message : "请稍后重试",
+      });
+    }
+  };
+
+  const handleClearTakeovers = async () => {
+    try {
+      const res = await api.clearTakeovers({});
+      toast.success(`已清理 ${res.deleted} 条历史接管记录`);
+      await refreshAll();
+    } catch (err) {
+      toast.error("清理接管记录失败", {
         description: err instanceof Error ? err.message : "请稍后重试",
       });
     }
@@ -443,6 +601,7 @@ export default function App() {
         importOpen ||
         detailAccountId !== null ||
         activeTakeover !== null ||
+        operation !== null ||
         previewImg !== null
       ) {
         return;
@@ -500,10 +659,39 @@ export default function App() {
     activeTakeover,
     detailAccountId,
     importOpen,
+    operation,
     paletteOpen,
     previewImg,
     runCommand,
   ]);
+
+  const handlePixelThemeChange = useCallback((checked: boolean) => {
+    // PixelToggle 的 checked（Day mode）为 true 时是日间主题
+    setTheme(checked ? "light" : "dark");
+  }, []);
+
+  const handleLiquidImport = useCallback(() => {
+    setImportOpen(true);
+  }, []);
+
+  const liquidImportOptions = useMemo(
+    () => ({
+      label: "导入账号",
+      height: 112,
+      iconButtons: false,
+      onAction: handleLiquidImport,
+    }),
+    [handleLiquidImport],
+  );
+
+  const pixelThemeOptions = useMemo(
+    () => ({
+      checked: theme !== "dark",
+      sound: true,
+      onCheckedChange: handlePixelThemeChange,
+    }),
+    [theme, handlePixelThemeChange],
+  );
 
   return (
     <TabsRoot
@@ -513,9 +701,15 @@ export default function App() {
       }}
       value={tab}
     >
-      <header className="sticky top-0 z-40 border-b border-border/70 bg-background/78 backdrop-blur-2xl">
+      <header className="sticky top-0 z-40 overflow-x-clip border-b border-border/70 bg-background/78 backdrop-blur-2xl">
         <div className="mx-auto flex h-16 max-w-[1480px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-3">
+          <button
+            aria-label="返回登录首页"
+            className="flex min-w-0 cursor-pointer items-center gap-3 text-left"
+            onClick={onHome}
+            title="返回登录首页"
+            type="button"
+          >
             <BorderBeam
               className="size-10 shrink-0 rounded-xl"
               colorFrom="var(--color-brand-light)"
@@ -545,7 +739,7 @@ export default function App() {
                 Continuity Operations Console
               </div>
             </div>
-          </div>
+          </button>
 
           <div className="flex shrink-0 items-center gap-2">
             <div className="hidden md:block">
@@ -561,7 +755,7 @@ export default function App() {
                 {chromeReady === null
                   ? "检测 Chrome"
                   : chromeReady
-                    ? "有头 Chrome 就绪"
+                    ? "就绪"
                     : "Chrome 未检测到"}
               </Badge>
             </div>
@@ -589,24 +783,42 @@ export default function App() {
             >
               <Search />
             </SmoothButton>
-            <ThemeToggle
-              hideLabel
-              label="切换主题"
-              onThemeChange={setTheme}
-              showSystem={false}
-              size="sm"
-              theme={theme}
-              variant="switch"
-            />
-            <SmoothButton
-              color="accent"
-              onClick={() => setImportOpen(true)}
-              size="sm"
-              variant="candy"
+            <div
+              className="relative h-10 w-24 shrink-0 overflow-hidden rounded-full"
+              title="切换日间 / 夜间主题"
             >
-              <Upload />
-              <span className="hidden sm:inline">导入账号</span>
-            </SmoothButton>
+              <PixelToggle
+                className="absolute left-0 top-1/2 w-full -translate-y-1/2"
+                options={pixelThemeOptions}
+              />
+            </div>
+            <div
+              className="relative h-10 w-[118px] shrink-0 rounded-full sm:h-11 sm:w-[136px]"
+              title="导入账号"
+            >
+              <LiquidCallCta
+                className="h-full w-full"
+                options={liquidImportOptions}
+              />
+            </div>
+            {onLogout && (
+              <SmoothButton
+                aria-label="退出登录"
+                className="w-9 shrink-0 px-0 sm:w-auto sm:px-3"
+                color="neutral"
+                onClick={() => void onLogout()}
+                size="sm"
+                title={
+                  username
+                    ? `当前管理员：${username} · 退出登录`
+                    : "退出登录"
+                }
+                variant="outline"
+              >
+                <LogOut />
+                <span className="hidden sm:inline">退出</span>
+              </SmoothButton>
+            )}
           </div>
         </div>
 
@@ -663,20 +875,7 @@ export default function App() {
       )}
 
       <main className="mx-auto w-full max-w-[1480px] flex-1 space-y-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-        <section className="flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
-          <div className="max-w-3xl">
-            <div className="mb-2 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-brand-ink">
-              <StatusDot pulse size="sm" status="online" />
-              Continuity operations
-            </div>
-            <h1 className="text-balance text-2xl font-semibold leading-tight tracking-[-0.035em] sm:text-3xl lg:text-[2.35rem]">
-              <ShimmerSweep>把账号的每次状态变化，放在同一条时间线上。</ShimmerSweep>
-            </h1>
-            <p className="mt-2 max-w-2xl text-xs leading-5 text-muted-foreground sm:text-sm">
-              验活、自动申诉、代理隔离与人工接管统一调度。每 5 秒同步一次运行态。
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+        <section className="flex flex-wrap items-center gap-2">
             <Badge className="h-7 gap-1.5 border-border/70 bg-card/60 px-2.5" variant="outline">
               <span className="size-1.5 rounded-full bg-brand" />
               HTTP 协议引擎
@@ -689,7 +888,6 @@ export default function App() {
               <span className="size-1.5 rounded-full bg-amber" />
               noVNC 人工接管
             </Badge>
-          </div>
         </section>
 
         {summary ? (
@@ -717,7 +915,7 @@ export default function App() {
               <div className="surface-card overflow-hidden">
                 <div className="flex flex-wrap items-start justify-between gap-3 px-4 pb-4 pt-5 sm:px-5">
                   <SectionHeading
-                    description="筛选、批量验活与申诉派发均作用于当前选中的账号。"
+                    description="筛选与勾选批量操作作用于选中账号；工具栏“一键验活并申诉”作用于全部已导入账号。"
                     icon={<Users className="size-4" />}
                     title="账号验活与申诉队列"
                   />
@@ -819,6 +1017,26 @@ export default function App() {
                           清空筛选
                         </SmoothButton>
                       )}
+                      <SmoothButton
+                        aria-label="一键验活并申诉"
+                        className="ml-auto"
+                        color="accent"
+                        disabled={
+                          (summary?.total_accounts ?? 0) === 0 ||
+                          hasPending
+                        }
+                        onClick={() => void runAllAccounts()}
+                        size="sm"
+                        title={
+                          (summary?.total_accounts ?? 0) === 0
+                            ? "暂无已导入账号"
+                            : `对全部 ${summary?.total_accounts ?? 0} 个已导入账号执行一次验活并自动申诉`
+                        }
+                        variant="candy"
+                      >
+                        <ShieldCheck />
+                        一键验活并申诉
+                      </SmoothButton>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -1020,7 +1238,10 @@ export default function App() {
                             <td className="max-w-[285px] px-3 py-3.5 align-top">
                               <div className="flex flex-wrap gap-1">
                                 <OfficialStateBadge state={acc.official_state} />
-                                <AppealStateBadge state={acc.appeal_state} />
+                                <AppealStateBadge
+                                  officialState={acc.official_state}
+                                  state={acc.appeal_state}
+                                />
                               </div>
                               {acc.last_error_message && (
                                 <div
@@ -1072,17 +1293,16 @@ export default function App() {
                                   </SmoothButton>
                                 )}
                                 <SmoothButton
-                                  color="accent"
-                                  onClick={() =>
-                                    void runBatchAction("check_and_appeal", [
-                                      acc.id,
-                                    ])
-                                  }
+                                  color={canAppeal(acc.official_state) ? "accent" : "neutral"}
+                                  onClick={() => {
+                                    const primary = primaryActionFor(acc.official_state);
+                                    void runBatchAction(primary.action, [acc.id]);
+                                  }}
                                   size="xs"
-                                  variant="soft"
+                                  variant={canAppeal(acc.official_state) ? "soft" : "outline"}
                                 >
                                   <Play />
-                                  运行
+                                  {primaryActionFor(acc.official_state).label}
                                 </SmoothButton>
                                 <SmoothButton
                                   color="neutral"
@@ -1151,6 +1371,23 @@ export default function App() {
                       : "队列已清空"}
                   </Badge>
                 </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 bg-muted/18 px-4 py-2.5 text-[11px] text-muted-foreground sm:px-5">
+                  <span>
+                    共 {takeovers.length} 条记录 · 仅历史记录可删除
+                  </span>
+                  {takeovers.some((t) => t.status !== "WAITING" && t.status !== "IN_PROGRESS") && (
+                    <HoldToConfirm
+                      confirmLabel="已清理"
+                      duration={900}
+                      onConfirm={() => void handleClearTakeovers()}
+                      resetAfter={800}
+                      size="xs"
+                    >
+                      <Trash2 className="size-3" />
+                      清理历史记录
+                    </HoldToConfirm>
+                  )}
+                </div>
                 <div className="divide-y divide-border/55 border-t border-border/60">
                   {takeovers.length === 0 ? (
                     <EmptyState
@@ -1184,17 +1421,31 @@ export default function App() {
                             </div>
                           </div>
                         </div>
-                        {tk.status === "WAITING" && (
-                          <SmoothButton
-                            color="amber"
-                            onClick={() => setActiveTakeover(tk)}
-                            size="sm"
-                            variant="solid"
-                          >
-                            <MonitorPlay />
-                            打开 noVNC 接管
-                          </SmoothButton>
-                        )}
+                        <div className="flex shrink-0 items-center gap-2">
+                          {tk.status === "WAITING" && (
+                            <SmoothButton
+                              color="amber"
+                              onClick={() => setActiveTakeover(tk)}
+                              size="sm"
+                              variant="solid"
+                            >
+                              <MonitorPlay />
+                              打开 noVNC 接管
+                            </SmoothButton>
+                          )}
+                          {tk.status !== "WAITING" && tk.status !== "IN_PROGRESS" && (
+                            <HoldToConfirm
+                              confirmLabel="已删除"
+                              duration={900}
+                              onConfirm={() => void handleDeleteTakeover(tk)}
+                              resetAfter={800}
+                              size="xs"
+                            >
+                              <Trash2 className="size-3" />
+                              删除
+                            </HoldToConfirm>
+                          )}
+                        </div>
                       </div>
                     ))
                   )}
@@ -1215,13 +1466,27 @@ export default function App() {
                 <div className="surface-card p-4 sm:p-5">
                   <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                     <SectionHeading
-                      description="登录、验活与申诉关键节点的页面快照。"
+                      description="登录、验活与申诉关键节点的页面快照，每张卡片标注所属账号邮箱。"
                       icon={<Camera className="size-4" />}
                       title="最新截图留证"
                     />
-                    <Badge className="h-6 px-2.5" variant="secondary">
-                      {screenshots.length} 张
-                    </Badge>
+                    <div className="flex items-center gap-2">
+                      <Badge className="h-6 px-2.5" variant="secondary">
+                        {screenshots.length} 张
+                      </Badge>
+                      {screenshots.length > 0 && (
+                        <HoldToConfirm
+                          confirmLabel="已清空"
+                          duration={900}
+                          onConfirm={() => void handleClearScreenshots()}
+                          resetAfter={800}
+                          size="xs"
+                        >
+                          <Trash2 className="size-3" />
+                          清空全部
+                        </HoldToConfirm>
+                      )}
+                    </div>
                   </div>
                   {screenshots.length === 0 ? (
                     <EmptyState
@@ -1233,20 +1498,25 @@ export default function App() {
                   ) : (
                     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
                       {screenshots.map((s) => (
-                        <button
-                          className="group overflow-hidden rounded-2xl border border-border/70 bg-card text-left shadow-sm transition-[border-color,transform,box-shadow] duration-200 hover:-translate-y-1 hover:border-brand/35 hover:shadow-lg hover:shadow-brand/8 focus-ring"
+                        <div
+                          className="group relative overflow-hidden rounded-2xl border border-border/70 bg-card text-left shadow-sm transition-[border-color,transform,box-shadow] duration-200 hover:-translate-y-1 hover:border-brand/35 hover:shadow-lg hover:shadow-brand/8"
                           key={s.id}
-                          onClick={() => setPreviewImg(s.url)}
-                          type="button"
                         >
-                          <div className="aspect-[16/10] overflow-hidden bg-muted">
-                            <img
-                              alt={s.event_type}
-                              className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.035]"
-                              loading="lazy"
-                              src={s.url}
-                            />
-                          </div>
+                          <button
+                            aria-label={`预览 ${s.account_email || s.event_type} 的截图`}
+                            className="block w-full text-left focus-ring"
+                            onClick={() => setPreviewImg(s.url)}
+                            type="button"
+                          >
+                            <div className="aspect-[16/10] overflow-hidden bg-muted">
+                              <img
+                                alt={s.event_type}
+                                className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.035]"
+                                loading="lazy"
+                                src={s.url}
+                              />
+                            </div>
+                          </button>
                           <div className="space-y-1 p-3">
                             <div className="flex items-center justify-between gap-2">
                               <span className="truncate text-xs font-semibold">
@@ -1254,14 +1524,34 @@ export default function App() {
                               </span>
                               <span className="size-1.5 shrink-0 rounded-full bg-brand" />
                             </div>
-                            <div className="truncate text-[10px] text-muted-foreground">
-                              {s.note || `账号 #${s.account_id}`}
+                            <div
+                              className="mono truncate text-[10px] font-medium text-foreground/80"
+                              title={s.account_email || `账号 #${s.account_id}`}
+                            >
+                              {s.account_email || `账号 #${s.account_id}`}
                             </div>
-                            <div className="text-[10px] text-muted-foreground/75">
-                              {formatDateTime(s.created_at)}
+                            {s.note && (
+                              <div className="truncate text-[10px] text-muted-foreground">
+                                {s.note}
+                              </div>
+                            )}
+                            <div className="flex items-center justify-between gap-2 pt-0.5">
+                              <span className="text-[10px] text-muted-foreground/75">
+                                {formatDateTime(s.created_at)}
+                              </span>
+                              <HoldToConfirm
+                                confirmLabel="已删除"
+                                duration={900}
+                                onConfirm={() => void handleDeleteScreenshot(s)}
+                                resetAfter={800}
+                                size="xs"
+                              >
+                                <Trash2 className="size-3" />
+                                删除
+                              </HoldToConfirm>
                             </div>
                           </div>
-                        </button>
+                        </div>
                       ))}
                     </div>
                   )}
@@ -1270,16 +1560,30 @@ export default function App() {
                 <div className="surface-card overflow-hidden">
                   <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5">
                     <SectionHeading
-                      description="验活与申诉任务的引擎、结果及原始 RPC 状态码。"
+                      description="验活与申诉任务的引擎、结果及原始 RPC 状态码；执行中的流水不会被清理。"
                       icon={<History className="size-4" />}
                       title="最近任务执行流水"
                     />
-                    <Badge className="h-6 px-2.5" variant="secondary">
-                      {runs.length} 条
-                    </Badge>
+                    <div className="flex items-center gap-2">
+                      <Badge className="h-6 px-2.5" variant="secondary">
+                        {runs.length} 条
+                      </Badge>
+                      {runs.length > 0 && (
+                        <HoldToConfirm
+                          confirmLabel="已清理"
+                          duration={900}
+                          onConfirm={() => void handleClearRuns()}
+                          resetAfter={800}
+                          size="xs"
+                        >
+                          <Trash2 className="size-3" />
+                          清空流水
+                        </HoldToConfirm>
+                      )}
+                    </div>
                   </div>
                   <div className="overflow-x-auto border-t border-border/60">
-                    <table className="w-full min-w-[830px] text-left text-xs">
+                    <table className="w-full min-w-[900px] text-left text-xs">
                       <thead className="whitespace-nowrap bg-muted/55 text-[11px] text-muted-foreground">
                         <tr>
                           <th className="px-4 py-3 font-medium">账号</th>
@@ -1288,12 +1592,13 @@ export default function App() {
                           <th className="px-4 py-3 font-medium">RPC 原始码</th>
                           <th className="px-4 py-3 font-medium">出口 IP</th>
                           <th className="px-4 py-3 font-medium">开始时间</th>
+                          <th className="px-4 py-3 text-right font-medium">操作</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/55">
                         {runs.length === 0 ? (
                           <tr>
-                            <td colSpan={6}>
+                            <td colSpan={7}>
                               <EmptyState
                                 compact
                                 description="任务开始执行后，结果会实时出现在这里。"
@@ -1335,6 +1640,24 @@ export default function App() {
                               <td className="whitespace-nowrap px-4 py-3 text-[11px] text-muted-foreground">
                                 {formatDateTime(r.started_at)}
                               </td>
+                              <td className="px-4 py-3 text-right">
+                                {r.status === "RUNNING" || r.status === "WAITING_CAPTCHA" ? (
+                                  <span className="text-[10px] text-muted-foreground/70">
+                                    执行中
+                                  </span>
+                                ) : (
+                                  <HoldToConfirm
+                                    confirmLabel="已删除"
+                                    duration={900}
+                                    onConfirm={() => void handleDeleteRun(r)}
+                                    resetAfter={800}
+                                    size="xs"
+                                  >
+                                    <Trash2 className="size-3" />
+                                    删除
+                                  </HoldToConfirm>
+                                )}
+                              </td>
                             </tr>
                           ))
                         )}
@@ -1366,8 +1689,17 @@ export default function App() {
         accountId={detailAccountId}
         groups={groups}
         onClose={() => setDetailAccountId(null)}
+        onTriggerOperation={runOperation}
         onUpdated={refreshAll}
+        operation={operation}
         proxies={proxies}
+      />
+
+      <OperationResultDialog
+        onClose={closeOperation}
+        onOpenAccount={handleOpenAccountFromOperation}
+        onOpenTakeover={handleOpenTakeoverFromOperation}
+        operation={operation}
       />
 
       <NoVncModal

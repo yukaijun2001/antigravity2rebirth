@@ -224,6 +224,8 @@ export type AccordionItem = {
   title: React.ReactNode;
   content: React.ReactNode;
   meta?: React.ReactNode;
+  /** Optional trailing controls rendered outside the header button (e.g. delete). */
+  actions?: React.ReactNode;
 };
 
 export type AccordionProps = {
@@ -312,11 +314,12 @@ function AccordionRow({
 
   return (
     <div>
-      <div role="heading" aria-level={headingLevel}>
-        <button
-          {...header}
-          className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left outline-none transition-colors duration-150 hover:bg-muted/50 focus-visible:bg-brand/[0.06] focus-visible:shadow-[inset_0_0_0_1px_var(--color-ring)]"
-        >
+      <div className="flex items-center gap-1 pr-2">
+        <div role="heading" aria-level={headingLevel} className="min-w-0 flex-1">
+          <button
+            {...header}
+            className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left outline-none transition-colors duration-150 hover:bg-muted/50 focus-visible:bg-brand/[0.06] focus-visible:shadow-[inset_0_0_0_1px_var(--color-ring)]"
+          >
           <span
             className={`min-w-0 flex-1 truncate text-[13px] font-medium transition-colors duration-150 ${
               open
@@ -352,7 +355,9 @@ function AccordionRow({
               strokeLinejoin="round"
             />
           </motion.svg>
-        </button>
+          </button>
+        </div>
+        {item.actions ? <div className="shrink-0">{item.actions}</div> : null}
       </div>
       <motion.div
         initial={false}

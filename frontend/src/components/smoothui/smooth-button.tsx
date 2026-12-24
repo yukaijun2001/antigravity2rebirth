@@ -9,6 +9,7 @@ import {
   isValidElement,
   type ReactElement,
   type ReactNode,
+  type PointerEvent as ReactPointerEvent,
   type Ref,
   useEffect,
   useRef,
@@ -31,7 +32,7 @@ import {
  * for back-compat with existing call sites and ignore the `color` axis.
  */
 const smoothButtonVariants = cva(
-  "relative inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap font-medium outline-none ring-offset-background transition-[transform,background-color,border-color,color,box-shadow] duration-150 ease-out focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid focus-visible:outline-offset-2 active:scale-[0.97] disabled:pointer-events-none disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none disabled:ring-1 disabled:ring-foreground/20 motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  "group/button relative isolate inline-flex cursor-pointer items-center justify-center gap-2 overflow-hidden whitespace-nowrap font-medium outline-none ring-offset-background transition-[transform,background-color,border-color,color,box-shadow] duration-200 ease-out focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid focus-visible:outline-offset-2 active:scale-[0.96] disabled:pointer-events-none disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none disabled:ring-1 disabled:ring-foreground/20 motion-reduce:transition-none motion-reduce:active:scale-100 [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {
     defaultVariants: {
       shape: "default",
@@ -163,6 +164,7 @@ function SmoothButton({
   disabled,
   children,
   ref,
+  onPointerMove,
   ...props
 }: SmoothButtonProps) {
   const shouldReduceMotion = useReducedMotion();
@@ -192,10 +194,34 @@ function SmoothButton({
     };
   }, [forcePress, shouldReduceMotion]);
 
-  const classes = cn(
-    smoothButtonVariants({ className, color, shape, size, variant })
-  );
   const variantName = variant ?? "default";
+  const isPrimary =
+    variantName === "candy" ||
+    variantName === "solid" ||
+    variantName === "destructive";
+  const hasInteractiveEffects = isPrimary && !disabled && !loading;
+  const classes = cn(
+    smoothButtonVariants({ color, shape, size, variant }),
+    isPrimary && "smooth-button-glow",
+    hasInteractiveEffects && "hover:-translate-y-0.5",
+    className
+  );
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    onPointerMove?.(event);
+    if (shouldReduceMotion || !hasInteractiveEffects) {
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    event.currentTarget.style.setProperty(
+      "--smooth-glow-x",
+      `${event.clientX - rect.left}px`
+    );
+    event.currentTarget.style.setProperty(
+      "--smooth-glow-y",
+      `${event.clientY - rect.top}px`
+    );
+  };
 
   // asChild defers all rendering to the consumer's element — slots/loading
   // are not injected (single-child contract, Slot-compatible).
@@ -209,6 +235,7 @@ function SmoothButton({
     }>;
     return cloneElement(child, {
       ...props,
+      onPointerMove,
       className: cn(classes, child.props.className),
       "data-variant": variantName,
       ref: mergeRefs(ref, child.props.ref, localRef),
@@ -223,15 +250,28 @@ function SmoothButton({
       className={classes}
       data-variant={variantName}
       disabled={disabled || loading}
+      onPointerMove={handlePointerMove}
       ref={setRefs}
       type={props.type ?? "button"}
       {...props}
     >
+      {hasInteractiveEffects ? (
+        <>
+          <span
+            aria-hidden="true"
+            className="smooth-button-spotlight pointer-events-none absolute inset-0 z-0 opacity-0 transition-opacity duration-300 group-hover/button:opacity-100 motion-reduce:hidden"
+          />
+          <span
+            aria-hidden="true"
+            className="smooth-button-shine pointer-events-none absolute inset-y-0 -left-1/2 z-0 w-1/3 bg-gradient-to-r from-transparent via-white/35 to-transparent opacity-0 group-hover/button:animate-[smooth-button-shine_0.85s_cubic-bezier(0.22,1,0.36,1)] motion-reduce:hidden"
+          />
+        </>
+      ) : null}
       {/* The spinner overlays the label instead of pushing it aside, so the
           button keeps its width and only opacity and scale animate. */}
       <span
         className={cn(
-          "inline-flex items-center justify-center gap-[inherit] transition-opacity duration-150 ease-out motion-reduce:transition-none",
+          "relative z-10 inline-flex items-center justify-center gap-[inherit] transition-opacity duration-150 ease-out motion-reduce:transition-none",
           loading && "opacity-0"
         )}
       >
@@ -244,7 +284,7 @@ function SmoothButton({
           <motion.span
             animate={{ opacity: 1, scale: 1 }}
             aria-hidden="true"
-            className="absolute inset-0 flex items-center justify-center"
+            className="absolute inset-0 z-10 flex items-center justify-center"
             exit={{ opacity: 0, scale: 0.95 }}
             initial={
               shouldReduceMotion

@@ -230,6 +230,7 @@ def test_single_flight_lock_and_orchestrator_dual_state(client: TestClient, monk
     state_sequence = [
         StatusCheckResult(OfficialState.APPEALABLE_SUSPENDED, 2, 200, [2], fake_wiz),
         StatusCheckResult(OfficialState.APPEALABLE_SUSPENDED, 2, 200, [2], fake_wiz),
+        StatusCheckResult(OfficialState.APPEALABLE_SUSPENDED, 2, 200, [2], fake_wiz),
         StatusCheckResult(OfficialState.ACTIVE, 1, 200, [1], fake_wiz),
     ]
     appeal_calls = {"count": 0}
@@ -282,10 +283,627 @@ def test_single_flight_lock_and_orchestrator_dual_state(client: TestClient, monk
     assert d2["appeal_state"] == AppealState.ACCEPTED_PENDING_REVIEW.value
     assert d2["appeal_count"] == 1
     assert appeal_calls["count"] == 1
+    skipped_run = client.get(
+        f"/api/tasks/runs?account_id={acc_id}&run_type=check_and_appeal&trigger=scheduled"
+    ).json()
+    assert skipped_run[0]["status"] == "SUCCEEDED", skipped_run[0]
+    assert skipped_run[0]["appeal_submitted"] is False
+    assert skipped_run[0]["appeal_skip_reason"] == "cooldown"
 
-    # Run 3: Official flips to ACTIVE -> local appeal_state transitions to RESOLVED_ACTIVE
-    orch.execute_account_task(acc_id, action="check_and_appeal", trigger="scheduled")
+    # Run 3: Manual "一键验活并申诉" batch token inside cooldown must still submit UA1Goc
+    orch.execute_account_task(acc_id, action="check_and_appeal", trigger="all-testbatch")
     d3 = client.get(f"/api/accounts/{acc_id}").json()["account"]
-    assert d3["official_state"] == OfficialState.ACTIVE.value
-    assert d3["appeal_state"] == AppealState.RESOLVED_ACTIVE.value
-    assert d3["appeal_count"] == 1
+    assert d3["official_state"] == OfficialState.APPEALABLE_SUSPENDED.value
+    assert d3["appeal_state"] == AppealState.ACCEPTED_PENDING_REVIEW.value
+    assert d3["appeal_count"] == 2
+    assert appeal_calls["count"] == 2
+    manual_run = client.get(
+        f"/api/tasks/runs?account_id={acc_id}&run_type=check_and_appeal&trigger=all-testbatch"
+    ).json()[0]
+    assert manual_run["appeal_submitted"] is True
+    assert manual_run["rpc_outcome_raw"] == 1
+    assert manual_run["appeal_skip_reason"] is None
+
+    # Run 4: Official flips to ACTIVE -> local appeal_state transitions to RESOLVED_ACTIVE
+    orch.execute_account_task(acc_id, action="check_and_appeal", trigger="scheduled")
+    d4 = client.get(f"/api/accounts/{acc_id}").json()["account"]
+    assert d4["official_state"] == OfficialState.ACTIVE.value
+    assert d4["appeal_state"] == AppealState.RESOLVED_ACTIVE.value
+    assert d4["appeal_count"] == 2
+
+
+def test_build_novnc_url_direct_and_single_port_proxy():
+    from app.services.novnc_manager import build_novnc_url
+
+    direct = build_novnc_url("http://1.2.3.4:6080", 6080)
+    assert direct == "http://1.2.3.4:6080/vnc.html?autoconnect=1&resize=scale&reconnect=1"
+
+    proxied = build_novnc_url("http://1.2.3.4:10006", 6080)
+    assert proxied == (
+        "http://1.2.3.4:10006/novnc/6080/vnc.html"
+        "?autoconnect=1&resize=scale&reconnect=1&path=novnc/6080/websockify"
+    )
+
+    with_subpath = build_novnc_url("https://example.com/ag/", 6081)
+    assert with_subpath.startswith("https://example.com/ag/novnc/6081/vnc.html?")
+    assert "path=ag/novnc/6081/websockify" in with_subpath
+
+
+def test_antigravity_url_helpers_ignore_continue_query_param():
+    """Google 登录页的 continue 参数里也含 antigravity.google.com，不能被误判为已到 /appeal。"""
+    from app.services.headed_browser import (
+        _is_antigravity_appeal,
+        _is_google_accounts,
+    )
+
+    google_login_url = (
+        "https://accounts.google.com/v3/signin/challenge/pwd"
+        "?TL=abc&continue=https%3A%2F%2Fantigravity.google.com%2Fappeal"
+    )
+    assert not _is_antigravity_appeal(google_login_url)
+    assert _is_google_accounts(google_login_url)
+
+    assert _is_antigravity_appeal("https://antigravity.google.com/appeal")
+    assert _is_antigravity_appeal("https://antigravity.google.com/appeal?hl=en")
+    assert not _is_antigravity_appeal("https://antigravity.google.com/")
+    assert not _is_google_accounts("https://antigravity.google.com/appeal")
+
+
+def test_evidence_cleanup_endpoints(client: TestClient):
+    """截图/流水/申诉回执/人工接管历史均可按条或批量清理，活跃记录保持受保护。"""
+    from datetime import datetime, timedelta, timezone
+
+    from app import config, database
+    from app.models import (
+        AppealEvent,
+        CheckRun,
+        ManualTakeoverSession,
+        ScreenshotEvidence,
+        TakeoverStatus,
+    )
+
+    imp = client.post(
+        "/api/accounts/batch-import",
+        json={"raw_text": "cleanup@gmail.com----pass1234", "delimiter": "----"},
+    )
+    assert imp.status_code == 200
+    account_id = client.get("/api/accounts").json()["items"][0]["id"]
+
+    shots_dir = Path(config.get_settings().screenshots_dir)
+    shots_dir.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc)
+    db = database.get_session_factory()()
+    try:
+        shot_files: list[Path] = []
+        shot_rows: list[ScreenshotEvidence] = []
+        for i in range(3):
+            path = shots_dir / f"shot_{i}.png"
+            path.write_bytes(b"\x89PNG\r\n\x1a\n" + bytes([i]))
+            shot_files.append(path)
+            row = ScreenshotEvidence(
+                account_id=account_id,
+                event_type=f"event_{i}",
+                file_name=path.name,
+                file_path=str(path),
+                file_size_bytes=path.stat().st_size,
+                created_at=now + timedelta(seconds=i),
+            )
+            db.add(row)
+            shot_rows.append(row)
+
+        run_ok = CheckRun(
+            account_id=account_id,
+            run_type="check",
+            engine="http",
+            status="SUCCEEDED",
+            started_at=now,
+        )
+        run_active = CheckRun(
+            account_id=account_id,
+            run_type="check",
+            engine="http",
+            status="RUNNING",
+            started_at=now + timedelta(seconds=1),
+        )
+        db.add_all([run_ok, run_active])
+        db.flush()
+
+        appeals = [
+            AppealEvent(
+                account_id=account_id,
+                outcome_ui="submitted",
+                screenshot_id=shot_rows[0].id,
+                requested_at=now + timedelta(seconds=i),
+            )
+            for i in range(2)
+        ]
+        waiting = ManualTakeoverSession(
+            account_id=account_id,
+            status=TakeoverStatus.WAITING.value,
+            reason="captcha",
+            screenshot_id=shot_rows[0].id,
+        )
+        cancelled = ManualTakeoverSession(
+            account_id=account_id,
+            status=TakeoverStatus.CANCELLED.value,
+            reason="captcha",
+        )
+        expired = ManualTakeoverSession(
+            account_id=account_id,
+            status=TakeoverStatus.EXPIRED.value,
+            reason="captcha",
+        )
+        db.add_all([*appeals, waiting, cancelled, expired])
+        db.commit()
+        shot_ids = [r.id for r in shot_rows]
+        run_ok_id, run_active_id = run_ok.id, run_active.id
+        appeal_ids = [a.id for a in appeals]
+        waiting_id, cancelled_id = waiting.id, cancelled.id
+    finally:
+        db.close()
+
+    # 截图列表标注归属邮箱，按时间倒序
+    listed = client.get("/api/screenshots?limit=10")
+    assert listed.status_code == 200
+    assert [s["id"] for s in listed.json()] == [shot_ids[2], shot_ids[1], shot_ids[0]]
+    assert all(s["account_email"] == "cleanup@gmail.com" for s in listed.json())
+
+    # 单条删除：同时清理磁盘文件并解除回执/接管记录引用
+    deleted = client.delete(f"/api/screenshots/{shot_ids[0]}")
+    assert deleted.status_code == 200
+    assert deleted.json() == {"deleted": 1, "id": shot_ids[0], "files_removed": 1}
+    assert not shot_files[0].exists()
+    assert client.delete(f"/api/screenshots/{shot_ids[0]}").status_code == 404
+
+    # keep_latest 保留最新一张，其余清理
+    cleared = client.post("/api/screenshots/clear", json={"keep_latest": 1})
+    assert cleared.status_code == 200
+    assert cleared.json() == {"deleted": 1, "files_removed": 1}
+    assert [s["id"] for s in client.get("/api/screenshots").json()] == [shot_ids[2]]
+
+    cleared_all = client.post("/api/screenshots/clear", json={})
+    assert cleared_all.json() == {"deleted": 1, "files_removed": 1}
+    assert client.get("/api/screenshots").json() == []
+    assert not any(p.exists() for p in shot_files)
+
+    # 执行流水：活跃任务不可删除、批量清理跳过活跃任务
+    runs_list = client.get("/api/tasks/runs")
+    assert len(runs_list.json()) == 2
+    assert all(r["account_email"] == "cleanup@gmail.com" for r in runs_list.json())
+    assert client.delete(f"/api/tasks/runs/{run_active_id}").status_code == 409
+    run_clear = client.post("/api/tasks/runs/clear", json={})
+    assert run_clear.status_code == 200
+    assert run_clear.json() == {"deleted": 1}
+    remaining_runs = client.get("/api/tasks/runs").json()
+    assert [r["id"] for r in remaining_runs] == [run_active_id]
+    assert client.delete(f"/api/tasks/runs/{run_ok_id}").status_code == 404
+
+    # 申诉回执：逐条删除 + 清空
+    assert client.delete(f"/api/tasks/appeals/{appeal_ids[0]}").status_code == 200
+    appeal_clear = client.post("/api/tasks/appeals/clear", json={})
+    assert appeal_clear.json() == {"deleted": 1}
+    assert client.get("/api/tasks/appeals").json() == []
+
+    # 人工接管：只清理历史记录，活跃会话删除返回 409
+    takeovers_list = client.get("/api/takeovers")
+    assert len(takeovers_list.json()) == 3
+    assert all(t["account_email"] == "cleanup@gmail.com" for t in takeovers_list.json())
+    assert client.delete(f"/api/takeovers/{waiting_id}").status_code == 409
+    tk_clear = client.post("/api/takeovers/clear", json={})
+    assert tk_clear.status_code == 200
+    assert tk_clear.json() == {"deleted": 2}
+    remaining_tk = client.get("/api/takeovers").json()
+    assert [t["id"] for t in remaining_tk] == [waiting_id]
+    assert client.delete(f"/api/takeovers/{cancelled_id}").status_code == 404
+
+    # 引用已解除
+    db = database.get_session_factory()()
+    try:
+        from sqlalchemy import text
+
+        assert db.execute(text("select screenshot_id from appeal_events order by id")).all() == []
+        waiting_row = db.get(ManualTakeoverSession, waiting_id)
+        assert waiting_row is not None and waiting_row.screenshot_id is None
+    finally:
+        db.close()
+
+
+def test_trigger_baselines_and_run_watch_filters(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    """批量派发返回基线 run id，并按账号/最小 id/类型/触发方式过滤轮询结果。"""
+    from datetime import datetime, timedelta, timezone
+
+    from app import database
+    from app.api import tasks as tasks_api
+    from app.models import (
+        Account,
+        CheckRun,
+        ManualTakeoverSession,
+        TaskStatus,
+        TakeoverStatus,
+    )
+
+    imported = client.post(
+        "/api/accounts/batch-import",
+        json={
+            "raw_text": (
+                "watch-a@gmail.com----passA\n"
+                "watch-b@gmail.com----passB\n"
+            ),
+            "delimiter": "----",
+        },
+    )
+    assert imported.status_code == 200
+    accounts = {
+        row["email"]: row
+        for row in client.get("/api/accounts").json()["items"]
+    }
+    acc_a = accounts["watch-a@gmail.com"]["id"]
+    acc_b = accounts["watch-b@gmail.com"]["id"]
+
+    now = datetime.now(timezone.utc)
+    db = database.get_session_factory()()
+    try:
+        run_a_old = CheckRun(
+            account_id=acc_a,
+            run_type="check",
+            trigger="manual",
+            engine="http",
+            status="SUCCEEDED",
+            started_at=now,
+        )
+        run_a_batch = CheckRun(
+            account_id=acc_a,
+            run_type="check_and_appeal",
+            trigger="batch",
+            engine="http",
+            status="SUCCEEDED",
+            started_at=now + timedelta(seconds=1),
+        )
+        run_b = CheckRun(
+            account_id=acc_b,
+            run_type="check",
+            trigger="manual",
+            engine="http",
+            status="SUCCEEDED",
+            started_at=now + timedelta(seconds=2),
+        )
+        run_waiting = CheckRun(
+            account_id=acc_a,
+            run_type="login_only",
+            trigger="manual",
+            engine="browser_hybrid",
+            status="WAITING_CAPTCHA",
+            started_at=now + timedelta(seconds=3),
+        )
+        db.add_all([run_a_old, run_a_batch, run_b, run_waiting])
+        db.flush()
+        waiting_takeover = ManualTakeoverSession(
+            account_id=acc_a,
+            run_id=run_waiting.id,
+            status=TakeoverStatus.WAITING.value,
+            reason="captcha",
+        )
+        db.add(waiting_takeover)
+        acc_b_row = db.get(Account, acc_b)
+        assert acc_b_row is not None
+        acc_b_row.task_status = TaskStatus.WAITING_CAPTCHA.value
+        db.commit()
+        run_a_old_id = run_a_old.id
+        run_a_batch_id = run_a_batch.id
+        run_b_id = run_b.id
+        run_waiting_id = run_waiting.id
+        takeover_id = waiting_takeover.id
+    finally:
+        db.close()
+
+    # 列表过滤：多账号、min_id、run_type、trigger
+    all_a = client.get(
+        "/api/tasks/runs",
+        params=[("account_ids", acc_a), ("limit", 20)],
+    )
+    assert all_a.status_code == 200
+    assert {row["id"] for row in all_a.json()} == {
+        run_a_old_id,
+        run_a_batch_id,
+        run_waiting_id,
+    }
+    after_old = client.get(
+        "/api/tasks/runs",
+        params=[
+            ("account_ids", acc_a),
+            ("min_id", run_a_old_id),
+            ("run_type", "check_and_appeal"),
+            ("trigger", "batch"),
+        ],
+    )
+    assert after_old.status_code == 200
+    assert [row["id"] for row in after_old.json()] == [run_a_batch_id]
+
+    waiting_rows = client.get(
+        "/api/tasks/runs",
+        params=[("status", "WAITING_CAPTCHA"), ("account_ids", acc_a)],
+    )
+    assert waiting_rows.status_code == 200
+    assert waiting_rows.json()[0]["takeover_id"] == takeover_id
+
+    # 派发响应带基线 id，并解释被跳过的账号
+    called: dict[str, object] = {}
+
+    class FakeOrchestrator:
+        def enqueue_accounts(
+            self,
+            account_ids: list[int],
+            action: str = "check_and_appeal",
+            trigger: str = "manual",
+            force_appeal: bool = False,
+            force_browser_login: bool = False,
+        ) -> list[int]:
+            called.update(
+                {
+                    "account_ids": account_ids,
+                    "action": action,
+                    "trigger": trigger,
+                    "force_appeal": force_appeal,
+                    "force_browser_login": force_browser_login,
+                }
+            )
+            return [acc_a]
+
+    monkeypatch.setattr(tasks_api, "get_orchestrator", lambda: FakeOrchestrator())
+    trigger = client.post(
+        "/api/tasks/trigger",
+        json={"account_ids": [acc_a, acc_b], "action": "check_and_appeal"},
+    )
+    assert trigger.status_code == 200
+    body = trigger.json()
+    assert body["queued_account_ids"] == [acc_a]
+    assert body["queued_count"] == 1
+    assert body["baseline_run_ids"][str(acc_a)] == run_waiting_id
+    assert "人工验证" in body["skipped_reasons"][str(acc_b)]
+    assert called["account_ids"] == [acc_a, acc_b]
+    assert called["trigger"] == "batch"
+    assert body["baseline_run_ids"][str(acc_b)] == run_b_id
+
+
+def test_trigger_all_accounts_and_delta_poll(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    """一键验活并申诉：对全部账号派发，并用轻量 delta 接口增量轮询。"""
+    from datetime import datetime, timedelta, timezone
+
+    from app import database
+    from app.api import tasks as tasks_api
+    from app.models import Account, CheckRun, TaskStatus
+
+    imported = client.post(
+        "/api/accounts/batch-import",
+        json={
+            "raw_text": (
+                "all-a@gmail.com----passA\n"
+                "all-b@gmail.com----passB\n"
+                "all-c@gmail.com----passC\n"
+            ),
+            "delimiter": "----",
+        },
+    )
+    assert imported.status_code == 200
+    assert imported.json()["created"] == 3
+    accounts = {
+        row["email"]: row
+        for row in client.get("/api/accounts").json()["items"]
+    }
+    acc_a = accounts["all-a@gmail.com"]["id"]
+    acc_b = accounts["all-b@gmail.com"]["id"]
+    acc_c = accounts["all-c@gmail.com"]["id"]
+
+    # Seed statuses so skipped reasons can be derived for busy accounts.
+    db = database.get_session_factory()()
+    try:
+        db.get(Account, acc_b).task_status = TaskStatus.WAITING_CAPTCHA.value
+        db.get(Account, acc_c).task_status = TaskStatus.QUEUED.value
+        db.commit()
+    finally:
+        db.close()
+
+    called: dict[str, object] = {}
+
+    class FakeAllOrchestrator:
+        def enqueue_accounts(
+            self,
+            account_ids: list[int] | None = None,
+            action: str = "check_and_appeal",
+            trigger: str = "manual",
+            force_appeal: bool = False,
+            force_browser_login: bool = False,
+        ) -> list[int]:
+            called.update(
+                {
+                    "account_ids": account_ids,
+                    "action": action,
+                    "trigger": trigger,
+                }
+            )
+            return [acc_a]
+
+    monkeypatch.setattr(tasks_api, "get_orchestrator", lambda: FakeAllOrchestrator())
+    resp = client.post(
+        "/api/tasks/trigger-all",
+        json={"action": "check_and_appeal"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert called["account_ids"] is None
+    assert called["action"] == "check_and_appeal"
+    batch_trigger = body["batch_trigger"]
+    assert batch_trigger.startswith("all-")
+    assert called["trigger"] == batch_trigger
+    assert body["total_count"] == 3
+    assert body["queued_count"] == 1
+    assert body["queued_account_ids"] == [acc_a]
+    assert {row["email"] for row in body["accounts"]} == {
+        "all-a@gmail.com",
+        "all-b@gmail.com",
+        "all-c@gmail.com",
+    }
+    assert "人工验证" in body["skipped_reasons"][str(acc_b)]
+    assert "已有任务" in body["skipped_reasons"][str(acc_c)]
+    assert body["baseline_run_id"] == 0
+
+    # Invalid action is rejected explicitly.
+    assert (
+        client.post("/api/tasks/trigger-all", json={"action": "nope"}).status_code
+        == 400
+    )
+
+    now = datetime.now(timezone.utc)
+    db = database.get_session_factory()()
+    try:
+        run_running = CheckRun(
+            account_id=acc_a,
+            run_type="check_and_appeal",
+            trigger=batch_trigger,
+            engine="http",
+            status="RUNNING",
+            started_at=now,
+            finished_at=None,
+        )
+        run_fresh = CheckRun(
+            account_id=acc_b,
+            run_type="check_and_appeal",
+            trigger=batch_trigger,
+            engine="http",
+            status="SUCCEEDED",
+            official_state_after="ACTIVE",
+            started_at=now,
+            finished_at=now + timedelta(seconds=1),
+        )
+        run_stale = CheckRun(
+            account_id=acc_c,
+            run_type="check_and_appeal",
+            trigger=batch_trigger,
+            engine="http",
+            status="SUCCEEDED",
+            official_state_after="ACTIVE",
+            started_at=now - timedelta(seconds=30),
+            finished_at=now - timedelta(seconds=10),
+        )
+        other_run = CheckRun(
+            account_id=acc_c,
+            run_type="check_and_appeal",
+            trigger="manual",
+            engine="http",
+            status="SUCCEEDED",
+            started_at=now,
+            finished_at=now + timedelta(seconds=2),
+        )
+        db.add_all([run_running, run_fresh, run_stale, other_run])
+        db.commit()
+        run_running_id = run_running.id
+        run_fresh_id = run_fresh.id
+    finally:
+        db.close()
+
+    # Active runs are always included; finished runs only when finished >= since.
+    delta = client.get(
+        "/api/tasks/runs/delta",
+        params={
+            "trigger": batch_trigger,
+            "since": now.isoformat(),
+            "run_type": "check_and_appeal",
+        },
+    )
+    assert delta.status_code == 200
+    delta_body = delta.json()
+    assert "server_time" in delta_body
+    assert {row["id"] for row in delta_body["runs"]} == {
+        run_running_id,
+        run_fresh_id,
+    }
+    assert delta_body["has_more"] is False
+    assert delta_body["runs"][0]["account_email"] == "all-a@gmail.com"
+
+    paged = client.get(
+        "/api/tasks/runs/delta",
+        params={
+            "trigger": batch_trigger,
+            "since": now.isoformat(),
+            "limit": 1,
+        },
+    )
+    assert paged.status_code == 200
+    assert len(paged.json()["runs"]) == 1
+    assert paged.json()["has_more"] is True
+
+    # Advancing since drops the already-finished run; active run stays.
+    later = client.get(
+        "/api/tasks/runs/delta",
+        params={
+            "trigger": batch_trigger,
+            "since": (now + timedelta(seconds=5)).isoformat(),
+        },
+    )
+    assert {row["id"] for row in later.json()["runs"]} == {run_running_id}
+
+    # min_id skips old runs.
+    after_running = client.get(
+        "/api/tasks/runs/delta",
+        params={
+            "trigger": batch_trigger,
+            "since": (now + timedelta(seconds=5)).isoformat(),
+            "min_id": run_running_id,
+        },
+    )
+    assert after_running.json()["runs"] == []
+
+
+def test_trigger_all_rejects_empty_inventory(client: TestClient):
+    resp = client.post("/api/tasks/trigger-all", json={"action": "check_and_appeal"})
+    assert resp.status_code == 400
+    assert "暂无已导入账号" in resp.json()["detail"]
+
+
+def test_enqueue_all_accounts_commits_before_submit(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    from app.database import get_session_factory
+    from app.models import Account, TaskStatus
+    from app.services.orchestrator import TaskOrchestrator
+
+    imported = client.post(
+        "/api/accounts/batch-import",
+        json={
+            "raw_text": (
+                "enqueue-a@gmail.com----passA\n"
+                "enqueue-b@gmail.com----passB\n"
+            ),
+            "delimiter": "----",
+        },
+    )
+    assert imported.status_code == 200
+
+    orch = TaskOrchestrator()
+    old_executor = orch._executor
+    calls: list[tuple[object, ...]] = []
+
+    class InspectingExecutor:
+        def submit(self, _fn, *args):
+            # The QUEUED state must already be committed when workers start.
+            with get_session_factory()() as db:
+                acc = db.get(Account, args[0])
+                assert acc is not None
+                assert acc.task_status == TaskStatus.QUEUED.value
+            calls.append(args)
+
+    old_executor.shutdown(wait=False)
+    orch._executor = InspectingExecutor()  # type: ignore[assignment]
+
+    queued = orch.enqueue_accounts(
+        account_ids=None,
+        action="check_and_appeal",
+        trigger="all-commit-test",
+    )
+    assert len(queued) == 2
+    assert len(calls) == 2
+    assert all(call[2] == "all-commit-test" for call in calls)

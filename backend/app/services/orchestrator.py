@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import os
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -30,11 +28,9 @@ from app.models import (
 from app.services.antigravity_http import (
     APPEAL_URL,
     AntigravityHttpClient,
-    ProtocolError,
     SessionExpiredError,
 )
 from app.services.headed_browser import (
-    BrowserAuthError,
     capture_status_screenshot_browser,
     login_google_headed,
     submit_appeal_in_headed_browser,
@@ -132,25 +128,30 @@ class TaskOrchestrator:
                 .limit(int(runtime_cfg.get("http_concurrency", 20)))
                 .all()
             )
+            pending_dispatches: list[tuple[int, str]] = []
             for acc in due_accounts:
                 policy = resolve_account_policy(acc, runtime_cfg)
                 action = "check_and_appeal" if policy["auto_appeal"] else "check"
                 acc.task_status = TaskStatus.QUEUED.value
                 dispatched.append(acc.id)
+                pending_dispatches.append((acc.id, action))
+            db.commit()
+            # Submit only after QUEUED is committed so fast workers cannot be
+            # overwritten back to QUEUED by this transaction.
+            for account_id, action in pending_dispatches:
                 self._executor.submit(
                     self.execute_account_task,
-                    acc.id,
+                    account_id,
                     action,
                     "scheduled",
                     False,
                     False,
                 )
-            db.commit()
         return dispatched
 
     def enqueue_accounts(
         self,
-        account_ids: list[int],
+        account_ids: list[int] | None = None,
         action: str = "check_and_appeal",
         trigger: str = "manual",
         force_appeal: bool = False,
@@ -159,7 +160,11 @@ class TaskOrchestrator:
         session_factory = get_session_factory()
         queued: list[int] = []
         with session_factory() as db:
-            accounts = db.query(Account).filter(Account.id.in_(account_ids)).all()
+            query = db.query(Account)
+            if account_ids is not None:
+                query = query.filter(Account.id.in_(account_ids))
+            accounts = query.order_by(Account.id.asc()).all()
+            pending_ids: list[int] = []
             for acc in accounts:
                 if acc.task_status in (
                     TaskStatus.QUEUED.value,
@@ -170,15 +175,17 @@ class TaskOrchestrator:
                     continue
                 acc.task_status = TaskStatus.QUEUED.value
                 queued.append(acc.id)
+                pending_ids.append(acc.id)
+            db.commit()
+            for account_id in pending_ids:
                 self._executor.submit(
                     self.execute_account_task,
-                    acc.id,
+                    account_id,
                     action,
                     trigger,
                     force_appeal,
                     force_browser_login,
                 )
-            db.commit()
         return queued
 
     def execute_account_task(
@@ -192,6 +199,12 @@ class TaskOrchestrator:
         lock_mgr = get_lock_manager()
         with lock_mgr.acquire(account_id) as acquired:
             if not acquired:
+                session_factory = get_session_factory()
+                with session_factory() as db:
+                    acc = db.get(Account, account_id)
+                    if acc is not None and acc.task_status == TaskStatus.QUEUED.value:
+                        acc.task_status = TaskStatus.IDLE.value
+                        db.commit()
                 return
             self._run_locked(account_id, action, trigger, force_appeal, force_browser_login)
 
@@ -462,13 +475,25 @@ class TaskOrchestrator:
                 elif status_res.official_state == OfficialState.FAMILY_MANAGER_RESTRICTED:
                     logs.append("[STATE] Authoritative x1XYxc=[3] FAMILY_MANAGER_RESTRICTED; skipping appeal")
 
+                # Manual clicks ("验活并自动申诉" / batch button) are an explicit
+                # user intent: never silently skip them because of the local
+                # cooldown.  The cooldown still protects scheduled checks from
+                # re-submitting UA1Goc every recheck interval.
+                manual_trigger = (
+                    trigger in ("manual", "batch") or trigger.startswith("all-")
+                )
+                next_appeal_at = acc.next_appeal_eligible_at
+                if next_appeal_at is not None and next_appeal_at.tzinfo is None:
+                    # SQLite (tests/dev) drops tzinfo; Postgres returns aware.
+                    next_appeal_at = next_appeal_at.replace(tzinfo=timezone.utc)
                 eligible_for_appeal = (
                     action in ("check_and_appeal", "appeal_only")
                     and status_res.official_state == OfficialState.APPEALABLE_SUSPENDED
                     and (
                         force_appeal
-                        or acc.next_appeal_eligible_at is None
-                        or acc.next_appeal_eligible_at <= now
+                        or manual_trigger
+                        or next_appeal_at is None
+                        or next_appeal_at <= now
                     )
                 )
                 db.commit()

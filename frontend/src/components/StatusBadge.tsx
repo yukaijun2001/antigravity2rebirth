@@ -1,5 +1,5 @@
-import React from "react";
 import Badge, { StatusDot } from "./smoothui/badge";
+import { APPEALABLE_OFFICIAL_STATE } from "../lib/account-state";
 
 export function OfficialStateBadge({ state }: { state: string }) {
   const styles: Record<
@@ -51,7 +51,25 @@ export function OfficialStateBadge({ state }: { state: string }) {
   );
 }
 
-export function AppealStateBadge({ state }: { state: string }) {
+/**
+ * Appeal progress badge. Only rendered for accounts that are confirmed
+ * suspended (APPEALABLE_SUSPENDED); an active account never shows "未申诉".
+ */
+export function AppealStateBadge({
+  state,
+  officialState,
+}: {
+  state: string;
+  officialState?: string;
+}) {
+  if (officialState !== undefined && officialState !== APPEALABLE_OFFICIAL_STATE) {
+    return null;
+  }
+  return <AppealStateValueBadge state={state} />;
+}
+
+/** Always render an appeal-state value (used by operation result receipts). */
+export function AppealStateValueBadge({ state }: { state: string }) {
   const styles: Record<string, { label: string; cls: string }> = {
     NOT_SUBMITTED: {
       label: "未申诉",

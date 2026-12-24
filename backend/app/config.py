@@ -26,6 +26,15 @@ class Settings(BaseSettings):
     secret_key: str = ""
     secret_key_file: str = str(BASE_DIR / "data" / ".fernet.key")
 
+    # Console administrator authentication
+    auth_required: bool = False
+    session_secret: str = ""
+    session_secret_file: str = str(BASE_DIR / "data" / ".session.key")
+    admin_session_ttl_hours: int = 72
+    admin_remember_ttl_days: int = 30
+    cookie_secure: bool = False
+    internal_api_token: str = ""
+
     # Storage paths
     data_dir: str = str(BASE_DIR / "data")
     screenshots_dir: str = str(BASE_DIR / "data" / "screenshots")
@@ -44,6 +53,17 @@ class Settings(BaseSettings):
     browser_concurrency: int = 3
     scheduler_poll_seconds: int = 30
     scheduler_enabled: bool = True
+
+    # Resource autoscaling policy (consumed by host-side systemd resource agent)
+    resource_autoscale_enabled: bool = True
+    resource_check_interval_seconds: int = 60
+    resource_memory_base_mb: int = 3072
+    resource_memory_per_1000_accounts_mb: int = 2048
+    resource_browser_memory_mb: int = 512
+    resource_max_host_memory_percent: int = 70
+    resource_disk_high_watermark_percent: int = 80
+    resource_disk_target_percent: int = 65
+    resource_disk_expand_step_gb: int = 10
 
     # Headed Chrome & noVNC
     chrome_executable_path: str = ""

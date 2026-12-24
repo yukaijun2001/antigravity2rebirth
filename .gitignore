@@ -57,6 +57,7 @@ coverage/
 logs/
 tmp/
 *.log
+.deploy.lock/
 
 # 编辑器与操作系统文件
 .DS_Store

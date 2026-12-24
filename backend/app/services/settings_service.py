@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models import Account, AppealState, OfficialState, SystemSetting
+from app.services import resource_service
+
+logger = logging.getLogger(__name__)
 
 MANAGED_KEYS = (
     "default_recheck_interval_hours",
@@ -19,6 +23,15 @@ MANAGED_KEYS = (
     "browser_concurrency",
     "scheduler_enabled",
     "novnc_public_base_url",
+    "resource_autoscale_enabled",
+    "resource_check_interval_seconds",
+    "resource_memory_base_mb",
+    "resource_memory_per_1000_accounts_mb",
+    "resource_browser_memory_mb",
+    "resource_max_host_memory_percent",
+    "resource_disk_high_watermark_percent",
+    "resource_disk_target_percent",
+    "resource_disk_expand_step_gb",
 )
 
 
@@ -35,6 +48,15 @@ def get_runtime_settings(db: Session) -> dict[str, Any]:
         "browser_concurrency": cfg.browser_concurrency,
         "scheduler_enabled": cfg.scheduler_enabled,
         "novnc_public_base_url": cfg.novnc_public_base_url,
+        "resource_autoscale_enabled": cfg.resource_autoscale_enabled,
+        "resource_check_interval_seconds": cfg.resource_check_interval_seconds,
+        "resource_memory_base_mb": cfg.resource_memory_base_mb,
+        "resource_memory_per_1000_accounts_mb": cfg.resource_memory_per_1000_accounts_mb,
+        "resource_browser_memory_mb": cfg.resource_browser_memory_mb,
+        "resource_max_host_memory_percent": cfg.resource_max_host_memory_percent,
+        "resource_disk_high_watermark_percent": cfg.resource_disk_high_watermark_percent,
+        "resource_disk_target_percent": cfg.resource_disk_target_percent,
+        "resource_disk_expand_step_gb": cfg.resource_disk_expand_step_gb,
     }
     rows = db.query(SystemSetting).filter(SystemSetting.key.in_(MANAGED_KEYS)).all()
     for row in rows:
@@ -56,7 +78,15 @@ def update_runtime_settings(db: Session, updates: dict[str, Any]) -> dict[str, A
         else:
             db.add(SystemSetting(key=key, value=serialized))
     db.commit()
-    return get_runtime_settings(db)
+    runtime = get_runtime_settings(db)
+    try:
+        resource_service.sync_policy_and_trigger(
+            runtime,
+            reason="settings_updated",
+        )
+    except OSError as exc:  # pragma: no cover - disk failure path
+        logger.warning("Failed to sync resource policy file: %s", exc)
+    return runtime
 
 
 def resolve_account_policy(account: Account, global_cfg: dict[str, Any]) -> dict[str, Any]:

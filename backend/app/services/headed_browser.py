@@ -31,6 +31,30 @@ class BrowserAuthError(RuntimeError):
         self.message = message
 
 
+def _url_hosts(url: str) -> tuple[str, str]:
+    """返回 (hostname, path)，用于精确判断当前登录页所在站点。
+
+    注意：不能直接用 ``"antigravity.google.com" in page.url`` 判断，
+    因为 Google 登录页的 ``continue=https%3A%2F%2Fantigravity.google.com...``
+    查询参数里同样包含该域名，会导致误判为“已回到 /appeal”。
+    """
+    try:
+        parsed = urlparse(url)
+        return parsed.hostname or "", parsed.path or ""
+    except Exception:
+        return "", ""
+
+
+def _is_antigravity_appeal(url: str) -> bool:
+    host, path = _url_hosts(url)
+    return host == "antigravity.google.com" and path.startswith("/appeal")
+
+
+def _is_google_accounts(url: str) -> bool:
+    host, _ = _url_hosts(url)
+    return host == "accounts.google.com"
+
+
 @dataclass
 class BrowserAppealOutcome:
     outcome_raw: int | None
@@ -112,11 +136,12 @@ def _body_text(page: Page) -> str:
 
 def _detect_manual_gate(page: Page) -> str | None:
     url = page.url.lower()
+    host, path = _url_hosts(url)
     text = _body_text(page).lower()
 
-    if "signin/rejected" in url or "rrk=" in url:
+    if "signin/rejected" in path or "rrk=" in url:
         return "Google rejected automated sign-in (risk check / rrk); manual verification needed"
-    if "challenge/recaptcha" in url or "captcha" in url:
+    if "challenge/recaptcha" in path or "captcha" in host or "captcha" in path:
         return "Google CAPTCHA challenge detected"
     if "type the text you hear or see" in text or "verify you're not a robot" in text or "i'm not a robot" in text:
         return "Google CAPTCHA challenge detected"
@@ -279,7 +304,7 @@ def login_google_headed(
                 page.wait_for_timeout(1500)
 
                 # Click "Sign in" button on antigravity.google.com/appeal if not auto-redirected
-                if "antigravity.google.com" in page.url:
+                if _is_antigravity_appeal(page.url) or _url_hosts(page.url)[0] == "antigravity.google.com":
                     sign_in_btn = page.get_by_role("button", name=re.compile(r"sign in", re.I))
                     if sign_in_btn.count() > 0:
                         sign_in_btn.first.click()
@@ -287,7 +312,7 @@ def login_google_headed(
                         page.wait_for_timeout(1200)
 
                 # Step 1: Email
-                if "accounts.google.com" in page.url:
+                if _is_google_accounts(page.url):
                     email_input = page.locator('#identifierId, input[type="email"]').first
                     email_input.wait_for(timeout=25000)
                     email_input.fill(email)
@@ -304,7 +329,7 @@ def login_google_headed(
                         _handle_manual_takeover(page, account_id, gate, slot, takeover_cb, logs)
 
                 # Step 2: Password
-                if "accounts.google.com" in page.url and "antigravity.google.com" not in page.url:
+                if _is_google_accounts(page.url):
                     pwd_input = page.locator('input[type="password"]').first
                     if pwd_input.count() == 0:
                         try:
@@ -314,7 +339,7 @@ def login_google_headed(
                             if gate:
                                 captcha_triggered = True
                                 _handle_manual_takeover(page, account_id, gate, slot, takeover_cb, logs)
-                    if "accounts.google.com" in page.url and page.locator('input[type="password"]').count() > 0:
+                    if _is_google_accounts(page.url) and page.locator('input[type="password"]').count() > 0:
                         pwd_input.wait_for(timeout=15000)
                         pwd_input.fill(password)
                         page.locator("#passwordNext").click()
@@ -330,7 +355,7 @@ def login_google_headed(
                             _handle_manual_takeover(page, account_id, gate, slot, takeover_cb, logs)
 
                 # Step 3: 2FA (Authenticator / TOTP; fallback to "Try another way")
-                if "accounts.google.com" in page.url and "antigravity.google.com" not in page.url:
+                if _is_google_accounts(page.url):
                     totp_field = page.locator('input[type="tel"], input[inputmode="numeric"], input[name="totpPin"]').first
                     if totp_field.count() == 0 or not totp_field.is_visible():
                         # Try clicking Authenticator option directly if visible on selection screen
@@ -381,7 +406,7 @@ def login_google_headed(
 
                 # Step 4: Wait for redirect back to antigravity.google.com/appeal (handle interstitials / fallback takeover)
                 for _ in range(3):
-                    if "antigravity.google.com/appeal" in page.url:
+                    if _is_antigravity_appeal(page.url):
                         break
                     _try_skip_interstitials(page)
                     try:
@@ -390,15 +415,15 @@ def login_google_headed(
                     except Exception:
                         pass
 
-                if "antigravity.google.com/appeal" not in page.url:
+                if not _is_antigravity_appeal(page.url):
                     gate = _detect_manual_gate(page) or f"Sign-in did not land on /appeal (current: {page.url})"
                     captcha_triggered = True
                     _handle_manual_takeover(page, account_id, gate, slot, takeover_cb, logs)
-                    if "antigravity.google.com/appeal" not in page.url:
+                    if not _is_antigravity_appeal(page.url):
                         page.goto(APPEAL_URL, wait_until="domcontentloaded", timeout=30000)
                         page.wait_for_timeout(2000)
 
-                if "antigravity.google.com/appeal" not in page.url:
+                if not _is_antigravity_appeal(page.url):
                     raise BrowserAuthError("LOGIN_INCOMPLETE", f"Unable to reach /appeal, ended at {page.url}")
 
                 page.wait_for_timeout(2500)
@@ -437,7 +462,7 @@ def capture_status_screenshot_browser(
             try:
                 page.goto(APPEAL_URL, wait_until="domcontentloaded", timeout=45000)
                 page.wait_for_timeout(3000)
-                if "accounts.google.com" in page.url:
+                if _is_google_accounts(page.url):
                     return None, page.url
                 shot_path = _save_screenshot(page, account_id, event_type)
                 return shot_path, page.url
@@ -488,7 +513,7 @@ def submit_appeal_in_headed_browser(
                 page.goto(APPEAL_URL, wait_until="domcontentloaded", timeout=45000)
                 page.wait_for_timeout(3000)
 
-                if "accounts.google.com" in page.url:
+                if _is_google_accounts(page.url):
                     raise BrowserAuthError("SESSION_EXPIRED", "Cookies expired before browser appeal submission")
 
                 text_before = _body_text(page)

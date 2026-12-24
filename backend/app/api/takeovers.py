@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
@@ -9,6 +10,12 @@ from app.schemas import TakeoverOut
 from app.services.novnc_manager import get_novnc_manager
 
 router = APIRouter(prefix="/api/takeovers", tags=["takeovers"])
+
+ACTIVE_STATUSES = (TakeoverStatus.WAITING.value, TakeoverStatus.IN_PROGRESS.value)
+
+
+class TakeoverClearRequest(BaseModel):
+    account_id: int | None = None
 
 
 def _serialize(row: ManualTakeoverSession) -> TakeoverOut:
@@ -31,6 +38,18 @@ def list_takeovers(
         )
     rows = query.order_by(ManualTakeoverSession.created_at.desc()).limit(limit).all()
     return [_serialize(r) for r in rows]
+
+
+@router.post("/clear")
+def clear_takeovers(payload: TakeoverClearRequest, db: Session = Depends(get_db)) -> dict[str, int]:
+    query = db.query(ManualTakeoverSession).filter(~ManualTakeoverSession.status.in_(ACTIVE_STATUSES))
+    if payload.account_id is not None:
+        query = query.filter(ManualTakeoverSession.account_id == payload.account_id)
+    rows = query.all()
+    for row in rows:
+        db.delete(row)
+    db.commit()
+    return {"deleted": len(rows)}
 
 
 @router.post("/{takeover_id}/resume")
@@ -58,3 +77,15 @@ def cancel_takeover(takeover_id: int, db: Session = Depends(get_db)) -> dict[str
         row.resolved_at = utcnow()
         db.commit()
     return {"cancelled": True}
+
+
+@router.delete("/{takeover_id}")
+def delete_takeover(takeover_id: int, db: Session = Depends(get_db)) -> dict[str, object]:
+    row = db.get(ManualTakeoverSession, takeover_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Takeover session not found")
+    if row.status in ACTIVE_STATUSES:
+        raise HTTPException(status_code=409, detail="Takeover session is still active; cancel it before deleting")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True, "id": takeover_id}

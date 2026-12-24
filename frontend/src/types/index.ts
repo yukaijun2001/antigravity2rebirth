@@ -1,3 +1,10 @@
+export interface AuthStatus {
+  required: boolean;
+  setup_required: boolean;
+  authenticated: boolean;
+  username: string | null;
+}
+
 export interface DashboardSummary {
   total_accounts: number;
   active_accounts: number;
@@ -118,8 +125,41 @@ export interface CheckRun {
   error_message: string | null;
   log_lines: string | null;
   screenshot_ids: number[];
+  screenshots?: Array<{
+    id: number;
+    event_type: string;
+    note: string | null;
+  }>;
+  appeal_submitted?: boolean;
+  appeal_skip_reason?: string | null;
+  takeover_id: number | null;
   started_at: string;
   finished_at: string | null;
+}
+
+export interface TriggerTasksResponse {
+  queued_count: number;
+  queued_account_ids: number[];
+  baseline_run_ids: Record<string, number>;
+  skipped_reasons: Record<string, string>;
+}
+
+export interface TriggerAllTasksResponse {
+  batch_trigger: string;
+  action: string;
+  server_time: string;
+  baseline_run_id: number;
+  total_count: number;
+  queued_count: number;
+  queued_account_ids: number[];
+  skipped_reasons: Record<string, string>;
+  accounts: Array<{ id: number; email: string }>;
+}
+
+export interface BatchRunsDeltaResponse {
+  server_time: string;
+  runs: CheckRun[];
+  has_more: boolean;
 }
 
 export interface AppealEvent {
@@ -143,6 +183,7 @@ export interface AppealEvent {
 export interface ScreenshotItem {
   id: number;
   account_id: number;
+  account_email: string | null;
   run_id: number | null;
   event_type: string;
   file_name: string;
@@ -183,6 +224,15 @@ export interface SystemSettings {
   browser_concurrency: number;
   scheduler_enabled: boolean;
   novnc_public_base_url: string;
+  resource_autoscale_enabled: boolean;
+  resource_check_interval_seconds: number;
+  resource_memory_base_mb: number;
+  resource_memory_per_1000_accounts_mb: number;
+  resource_browser_memory_mb: number;
+  resource_max_host_memory_percent: number;
+  resource_disk_high_watermark_percent: number;
+  resource_disk_target_percent: number;
+  resource_disk_expand_step_gb: number;
 }
 
 export interface TotpPreview {
@@ -197,4 +247,101 @@ export interface AccountDetail {
   runs: CheckRun[];
   appeals: AppealEvent[];
   screenshots: ScreenshotItem[];
+}
+
+export interface ResourceHostStatus {
+  total_bytes: number;
+  available_bytes: number | null;
+  used_percent: number | null;
+  memory_budget_bytes: number;
+  memory_percent_limit: number;
+}
+
+export type ResourceContainerState =
+  | "ok"
+  | "expanded"
+  | "planned"
+  | "failed"
+  | "missing"
+  | "unmanaged"
+  | "stable"
+  | string;
+
+export interface ResourceContainerStatus {
+  service: string;
+  container_id: string | null;
+  current_mb: number;
+  target_mb: number;
+  target_applied_mb: number;
+  state: ResourceContainerState;
+  message: string;
+}
+
+export interface ResourceMemoryStatus {
+  raw_target_total_mb: number;
+  target_total_mb: number;
+  applied_total_mb: number;
+  budget_capped: boolean;
+  state: string;
+  message: string;
+  containers: ResourceContainerStatus[];
+}
+
+export interface ResourceShmStatus {
+  current_gb: number;
+  desired_gb: number;
+  state: string;
+  message: string;
+}
+
+export interface ResourceFilesystemStatus {
+  name: string;
+  path: string;
+  mountpoint: string;
+  source: string;
+  fs_type: string;
+  total_bytes: number;
+  used_bytes: number;
+  free_bytes: number;
+  used_percent: number;
+  status: string;
+  expanded: boolean;
+  added_bytes: number;
+  message: string;
+}
+
+export interface ResourceStorageStatus {
+  state: string;
+  message: string;
+  high_watermark_percent: number;
+  target_percent: number;
+  expand_step_gb: number;
+  filesystems: ResourceFilesystemStatus[];
+}
+
+export interface ResourceEvent {
+  time: string;
+  level: string;
+  message: string;
+}
+
+export interface ResourceStatus {
+  schema_version: number;
+  available: boolean;
+  stale: boolean;
+  mode: string;
+  state: string;
+  message: string;
+  hostname: string | null;
+  generated_at: string | null;
+  next_check_at: string | null;
+  account_count: number | null;
+  dry_run: boolean;
+  host: ResourceHostStatus;
+  memory: ResourceMemoryStatus;
+  shm: ResourceShmStatus;
+  storage: ResourceStorageStatus;
+  policy: Record<string, string | number | boolean>;
+  actions: string[];
+  events: ResourceEvent[];
 }

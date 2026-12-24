@@ -3,13 +3,54 @@ from __future__ import annotations
 import os
 import platform
 import shutil
+import socket
 import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from app.config import get_settings
+
+
+def build_novnc_url(public_base_url: str, ws_port: int) -> str:
+    """
+    Build the browser URL for a noVNC display slot.
+
+    Two deployment layouts are supported:
+    - Direct websockify port (e.g. http://server:6080): ws_port matches the URL port.
+    - Single-port reverse proxy (e.g. http://server:10006): noVNC is proxied by the
+      frontend Nginx under /novnc/<ws_port>/ so only the console port must be opened.
+    """
+    parsed = urlparse(public_base_url.strip().rstrip("/"))
+    scheme = parsed.scheme or "http"
+    netloc = parsed.netloc or parsed.hostname or "127.0.0.1"
+    base_path = parsed.path.rstrip("/")
+
+    if parsed.port == ws_port:
+        return (
+            f"{scheme}://{netloc}{base_path}/vnc.html"
+            f"?autoconnect=1&resize=scale&reconnect=1"
+        )
+
+    prefix = f"{base_path}/novnc/{ws_port}"
+    # noVNC 前端会拼接 "'/' + path"，因此 query 中的 path 不能以 "/" 开头。
+    ws_path = quote(f"{prefix}/websockify".lstrip("/"), safe="/")
+    return (
+        f"{scheme}://{netloc}{prefix}/vnc.html"
+        f"?autoconnect=1&resize=scale&reconnect=1&path={ws_path}"
+    )
+
+
+def _wait_for_tcp_port(port: int, timeout_seconds: float = 5.0) -> bool:
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+                return True
+        except OSError:
+            time.sleep(0.1)
+    return False
 
 
 @dataclass
@@ -113,9 +154,6 @@ class NoVncManager:
         """Attach x11vnc + websockify/noVNC to an active Xvfb display when manual takeover is needed."""
         settings = get_settings()
         base_url = (public_base_url or settings.novnc_public_base_url).rstrip("/")
-        parsed = urlparse(base_url)
-        scheme = parsed.scheme or "http"
-        host = parsed.hostname or "127.0.0.1"
 
         if not slot.uses_virtual_display:
             # Local desktop mode: Chrome window is already visible on host display.
@@ -138,7 +176,7 @@ class NoVncManager:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-            time.sleep(0.3)
+            _wait_for_tcp_port(slot.vnc_port, timeout_seconds=5.0)
 
         novnc_web_dir = "/usr/share/novnc"
         websockify_bin = shutil.which("websockify")
@@ -154,12 +192,9 @@ class NoVncManager:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-            time.sleep(0.3)
+            _wait_for_tcp_port(slot.ws_port, timeout_seconds=5.0)
 
-        slot.novnc_url = (
-            f"{scheme}://{host}:{slot.ws_port}/vnc.html"
-            f"?autoconnect=1&resize=scale&reconnect=1"
-        )
+        slot.novnc_url = build_novnc_url(base_url, slot.ws_port)
         return slot.novnc_url
 
     def release_display_slot(self, slot: DisplaySlot) -> None:

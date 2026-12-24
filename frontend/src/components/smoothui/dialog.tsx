@@ -32,10 +32,14 @@ export interface DialogProps {
   children?: ReactNode;
   /** Additional CSS class names for the content */
   className?: string;
+  /** Layout classes for the wrapper around `children` (e.g. flex sizing) */
+  contentClassName?: string;
   /** Description displayed below the title */
   description?: string;
   /** Footer content */
   footer?: ReactNode;
+  /** Custom header content, rendered instead of `title` + `description` */
+  header?: ReactNode;
   /** Callback when the open state changes */
   onOpenChange?: (open: boolean) => void;
   /** Whether the dialog is open */
@@ -211,10 +215,12 @@ export const AlertDialogCancel = ({
 
 const StaggerChild = ({
   children,
+  className,
   index,
   shouldReduceMotion,
 }: {
   children: ReactNode;
+  className?: string;
   index: number;
   shouldReduceMotion: boolean | null;
 }) => (
@@ -248,6 +254,7 @@ const StaggerChild = ({
             type: "spring" as const,
           }
     }
+    className={className}
   >
     {children}
   </motion.div>
@@ -260,12 +267,13 @@ const AnimatedCloseButton = ({
 }) => (
   <DialogPrimitive.Close
     aria-label="Close dialog"
-    className="absolute top-4 right-4 cursor-pointer rounded-xs opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none"
+    className="absolute top-4 right-4 z-20 inline-flex size-9 cursor-pointer items-center justify-center rounded-full bg-foreground/[0.05] text-muted-foreground ring-1 ring-foreground/5 backdrop-blur-xl transition-[color,background-color,box-shadow] duration-200 hover:bg-brand/12 hover:text-brand-ink hover:shadow-[0_8px_24px_-10px_var(--color-brand)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:pointer-events-none"
     render={
       <motion.button
+        whileHover={shouldReduceMotion ? undefined : { rotate: 90, scale: 1.06 }}
+        whileTap={shouldReduceMotion ? undefined : { scale: 0.9 }}
         transition={{ duration: shouldReduceMotion ? 0 : 0.2 }}
         type="button"
-        whileHover={shouldReduceMotion ? {} : { rotate: 90 }}
       />
     }
   >
@@ -349,8 +357,10 @@ export default function Dialog({
   onOpenChange,
   title,
   description,
+  header,
   showCloseButton = true,
   className,
+  contentClassName,
   children,
   trigger,
   footer,
@@ -363,6 +373,8 @@ export default function Dialog({
     handleAnimationComplete,
     setShowContent,
   } = useDialogOpenState(open, onOpenChange);
+
+  const hasHeader = Boolean(header || title || description);
 
   return (
     <DialogPrimitive.Root
@@ -414,7 +426,11 @@ export default function Dialog({
                 />
               }
             >
-              {title || description ? (
+              {header ? (
+                <StaggerChild index={0} shouldReduceMotion={shouldReduceMotion}>
+                  {header}
+                </StaggerChild>
+              ) : title || description ? (
                 <StaggerChild index={0} shouldReduceMotion={shouldReduceMotion}>
                   <DialogHeader>
                     {title ? <DialogTitle>{title}</DialogTitle> : null}
@@ -427,7 +443,8 @@ export default function Dialog({
 
               {children ? (
                 <StaggerChild
-                  index={title || description ? 1 : 0}
+                  className={contentClassName}
+                  index={hasHeader ? 1 : 0}
                   shouldReduceMotion={shouldReduceMotion}
                 >
                   {children}
@@ -436,7 +453,7 @@ export default function Dialog({
 
               {footer ? (
                 <StaggerChild
-                  index={(title || description ? 1 : 0) + (children ? 1 : 0)}
+                  index={(hasHeader ? 1 : 0) + (children ? 1 : 0)}
                   shouldReduceMotion={shouldReduceMotion}
                 >
                   <DialogFooter>{footer}</DialogFooter>

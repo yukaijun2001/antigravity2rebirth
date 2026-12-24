@@ -5,19 +5,40 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import accounts, groups, proxies, screenshots, settings as settings_api, takeovers, tasks
+from app.api import (
+    accounts,
+    auth as auth_api,
+    groups,
+    proxies,
+    resources,
+    screenshots,
+    settings as settings_api,
+    takeovers,
+    tasks,
+)
 from app.config import get_settings
-from app.database import init_db
+from app.database import get_session_factory, init_db
 from app.services.headed_browser import detect_chrome_executable
+from app.services.auth_service import (
+    authenticated_admin_from_request,
+    verify_internal_api_token,
+)
 from app.services.orchestrator import get_orchestrator
+from app.services import resource_service
+from app.services.settings_service import get_runtime_settings
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    db = get_session_factory()()
+    try:
+        resource_service.ensure_resource_files(get_runtime_settings(db))
+    finally:
+        db.close()
     orchestrator = get_orchestrator()
     orchestrator.start_scheduler()
     try:
@@ -42,6 +63,25 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.middleware("http")
+    async def require_console_auth(request, call_next):
+        path = request.url.path
+        public_api = (
+            request.method == "OPTIONS"
+            or not path.startswith("/api/")
+            or path == "/api/health"
+            or path.startswith("/api/auth/")
+        )
+        if cfg.auth_required and not public_api:
+            if not verify_internal_api_token(request.headers.get("x-internal-token")):
+                if authenticated_admin_from_request(request) is None:
+                    return JSONResponse(
+                        status_code=401,
+                        content={"detail": "请先登录管理控制台"},
+                    )
+        return await call_next(request)
+
+    app.include_router(auth_api.router)
     app.include_router(settings_api.router)
     app.include_router(accounts.router)
     app.include_router(groups.router)
@@ -49,6 +89,7 @@ def create_app() -> FastAPI:
     app.include_router(tasks.router)
     app.include_router(takeovers.router)
     app.include_router(screenshots.router)
+    app.include_router(resources.router)
 
     @app.get("/api/health")
     def health() -> dict[str, object]:

@@ -7,7 +7,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.crypto import get_vault, mask_secret, normalize_totp_secret, validate_totp_secret
+from app.crypto import get_vault, mask_secret, validate_totp_secret
 from app.models import Account
 from app.services.proxy_service import assign_least_loaded_proxy, parse_proxy_url
 

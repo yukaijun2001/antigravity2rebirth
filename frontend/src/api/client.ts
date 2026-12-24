@@ -3,23 +3,40 @@ import type {
   AccountGroup,
   AccountItem,
   AccountListResponse,
+  AuthStatus,
   AppealEvent,
+  BatchRunsDeltaResponse,
   CheckRun,
   DashboardSummary,
   ProxyEndpoint,
+  ResourceStatus,
   ScreenshotItem,
   SystemSettings,
   TakeoverSession,
   TotpPreview,
+  TriggerAllTasksResponse,
+  TriggerTasksResponse,
 } from "../types";
 
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body !== undefined && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
   const resp = await fetch(path, {
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
+    credentials: "include",
     ...init,
+    headers,
   });
   if (!resp.ok) {
     let detail = `HTTP ${resp.status}`;
@@ -30,17 +47,48 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       const text = await resp.text();
       if (text) detail = text.slice(0, 200);
     }
-    throw new Error(detail);
+    if (resp.status === 401 && !path.startsWith("/api/auth/")) {
+      window.dispatchEvent(new CustomEvent("ag:unauthorized"));
+    }
+    throw new ApiError(detail, resp.status);
   }
   return (await resp.json()) as T;
 }
 
 export const api = {
+  getAuthStatus: () =>
+    request<AuthStatus>("/api/auth/me", { cache: "no-store" }),
+  setupAdmin: (payload: {
+    username: string;
+    password: string;
+    remember: boolean;
+  }) =>
+    request<AuthStatus>("/api/auth/setup", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  loginAdmin: (payload: {
+    username: string;
+    password: string;
+    remember: boolean;
+  }) =>
+    request<AuthStatus>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  logoutAdmin: () =>
+    request<AuthStatus>("/api/auth/logout", { method: "POST" }),
   getHealth: () => request<{ status: string; chrome_detected: boolean; chrome_path: string | null }>("/api/health"),
   getSummary: () => request<DashboardSummary>("/api/dashboard/summary"),
   getSettings: () => request<SystemSettings>("/api/settings"),
   updateSettings: (payload: SystemSettings) =>
     request<SystemSettings>("/api/settings", { method: "PUT", body: JSON.stringify(payload) }),
+  getResourceStatus: () =>
+    request<ResourceStatus>("/api/resources/status", { cache: "no-store" }),
+  reconcileResources: () =>
+    request<{ requested: boolean; message: string }>("/api/resources/reconcile", {
+      method: "POST",
+    }),
 
   listAccounts: (params: Record<string, string | number | boolean | undefined>) => {
     const qs = new URLSearchParams();
@@ -56,7 +104,8 @@ export const api = {
   deleteAccount: (id: number) =>
     request<{ deleted: boolean }>(`/api/accounts/${id}`, { method: "DELETE" }),
   getAccountDetail: (id: number) => request<AccountDetail>(`/api/accounts/${id}`),
-  getAccountTotp: (id: number) => request<TotpPreview>(`/api/accounts/${id}/totp`),
+  getAccountTotp: (id: number) =>
+    request<TotpPreview>(`/api/accounts/${id}/totp`, { cache: "no-store" }),
   previewTotp: (secret: string) =>
     request<TotpPreview>("/api/accounts/totp-preview", { method: "POST", body: JSON.stringify({ secret }) }),
   batchImportAccounts: (payload: {
@@ -96,7 +145,16 @@ export const api = {
     force_appeal?: boolean;
     force_browser_login?: boolean;
   }) =>
-    request<{ queued_count: number; queued_account_ids: number[] }>("/api/tasks/trigger", {
+    request<TriggerTasksResponse>("/api/tasks/trigger", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  triggerAllTasks: (payload: {
+    action: "check" | "check_and_appeal" | "appeal_only" | "login_only";
+    force_appeal?: boolean;
+    force_browser_login?: boolean;
+  }) =>
+    request<TriggerAllTasksResponse>("/api/tasks/trigger-all", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
@@ -104,12 +162,72 @@ export const api = {
     request<{ dispatched_count: number; account_ids: number[] }>("/api/tasks/scheduler/run-now", {
       method: "POST",
     }),
-  listRuns: (limit = 50) => request<CheckRun[]>(`/api/tasks/runs?limit=${limit}`),
+  listRuns: (
+    options:
+      | number
+      | {
+          limit?: number;
+          account_id?: number;
+          account_ids?: number[];
+          min_id?: number;
+          run_type?: string;
+          trigger?: string;
+          status?: string;
+        } = {}
+  ) => {
+    const opts = typeof options === "number" ? { limit: options } : options;
+    const qs = new URLSearchParams();
+    if (opts.limit !== undefined) qs.set("limit", String(opts.limit));
+    if (opts.account_id !== undefined) qs.set("account_id", String(opts.account_id));
+    for (const id of opts.account_ids ?? []) qs.append("account_ids", String(id));
+    if (opts.min_id !== undefined) qs.set("min_id", String(opts.min_id));
+    if (opts.run_type) qs.set("run_type", opts.run_type);
+    if (opts.trigger) qs.set("trigger", opts.trigger);
+    if (opts.status) qs.set("status", opts.status);
+    return request<CheckRun[]>(`/api/tasks/runs?${qs.toString()}`);
+  },
+  listBatchRunsDelta: (opts: {
+    trigger: string;
+    since?: string;
+    min_id?: number;
+    run_type?: string;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    qs.set("trigger", opts.trigger);
+    if (opts.since) qs.set("since", opts.since);
+    if (opts.min_id !== undefined) qs.set("min_id", String(opts.min_id));
+    if (opts.run_type) qs.set("run_type", opts.run_type);
+    if (opts.limit !== undefined) qs.set("limit", String(opts.limit));
+    return request<BatchRunsDeltaResponse>(
+      `/api/tasks/runs/delta?${qs.toString()}`
+    );
+  },
   listAppeals: (limit = 50) => request<AppealEvent[]>(`/api/tasks/appeals?limit=${limit}`),
   listScreenshots: (limit = 60) => request<ScreenshotItem[]>(`/api/screenshots?limit=${limit}`),
+
+  deleteRun: (id: number) =>
+    request<{ deleted: boolean; id: number }>(`/api/tasks/runs/${id}`, { method: "DELETE" }),
+  clearRuns: (payload: { account_id?: number | null; keep_latest?: number; include_active?: boolean } = {}) =>
+    request<{ deleted: number }>("/api/tasks/runs/clear", { method: "POST", body: JSON.stringify(payload) }),
+  deleteAppeal: (id: number) =>
+    request<{ deleted: boolean; id: number }>(`/api/tasks/appeals/${id}`, { method: "DELETE" }),
+  clearAppeals: (payload: { account_id?: number | null; keep_latest?: number } = {}) =>
+    request<{ deleted: number }>("/api/tasks/appeals/clear", { method: "POST", body: JSON.stringify(payload) }),
+  deleteScreenshot: (id: number) =>
+    request<{ deleted: number; id: number; files_removed: number }>(`/api/screenshots/${id}`, { method: "DELETE" }),
+  clearScreenshots: (payload: { account_id?: number | null; keep_latest?: number } = {}) =>
+    request<{ deleted: number; files_removed: number }>("/api/screenshots/clear", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   listTakeovers: (activeOnly = false) =>
     request<TakeoverSession[]>(`/api/takeovers?active_only=${activeOnly}`),
   resumeTakeover: (id: number) => request<{ resumed: boolean }>(`/api/takeovers/${id}/resume`, { method: "POST" }),
   cancelTakeover: (id: number) => request<{ cancelled: boolean }>(`/api/takeovers/${id}/cancel`, { method: "POST" }),
+  deleteTakeover: (id: number) =>
+    request<{ deleted: boolean; id: number }>(`/api/takeovers/${id}`, { method: "DELETE" }),
+  clearTakeovers: (payload: { account_id?: number | null } = {}) =>
+    request<{ deleted: number }>("/api/takeovers/clear", { method: "POST", body: JSON.stringify(payload) }),
 };

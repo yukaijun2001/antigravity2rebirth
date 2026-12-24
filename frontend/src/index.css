@@ -258,6 +258,14 @@ body {
   min-height: 100vh;
 }
 
+.landing-stage {
+  width: 100%;
+  height: 100dvh;
+  min-height: 320px;
+  overflow: hidden;
+  background: #f9fafb;
+}
+
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 }
@@ -308,4 +316,219 @@ body {
 }
 .smooth-select {
   @apply rounded-lg border border-input bg-card px-2.5 py-2 text-xs text-foreground state-transition focus-ring;
+}
+
+/* Liquid CTA: let the iridescent halo fade into the page instead of being
+   clipped into a pastel rectangle by the motion surface. */
+[data-motion-component="liquid-call-cta"] > [data-motion-surface] {
+  overflow: visible !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* ------------------------------------------------------------------ */
+/* SmoothUI import workspace                                           */
+/* ------------------------------------------------------------------ */
+
+.import-modal {
+  isolation: isolate;
+  border: 1px solid color-mix(in oklch, var(--color-brand) 22%, transparent);
+  background:
+    radial-gradient(
+      44rem 24rem at 8% -12%,
+      color-mix(in oklch, var(--color-brand) 17%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      34rem 22rem at 104% 8%,
+      color-mix(in oklch, var(--color-brand-secondary) 14%, transparent),
+      transparent 72%
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in oklch, var(--color-card) 95%, var(--color-brand) 5%),
+      var(--color-card) 48%,
+      color-mix(in oklch, var(--color-card) 96%, var(--color-brand-secondary) 4%)
+    );
+  box-shadow:
+    0 36px 90px -30px color-mix(in oklch, var(--color-brand) 44%, transparent),
+    0 12px 34px -18px oklch(0 0 0 / 0.4),
+    inset 0 1px 0 oklch(1 0 0 / 0.1);
+}
+
+.import-modal::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background:
+    linear-gradient(
+      120deg,
+      transparent 8%,
+      color-mix(in oklch, white 7%, transparent) 30%,
+      transparent 48%
+    );
+  content: "";
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.import-hero-grid {
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    color-mix(in oklab, var(--color-brand) 45%, transparent) 1px,
+    transparent 0
+  );
+  background-size: 16px 16px;
+  opacity: 0.55;
+  -webkit-mask-image: linear-gradient(
+    110deg,
+    black 0%,
+    rgb(0 0 0 / 0.35) 45%,
+    transparent 84%
+  );
+  mask-image: linear-gradient(
+    110deg,
+    black 0%,
+    rgb(0 0 0 / 0.35) 45%,
+    transparent 84%
+  );
+}
+
+.import-body {
+  scrollbar-color: color-mix(
+      in oklab,
+      var(--color-brand) 38%,
+      transparent
+    )
+    transparent;
+  scrollbar-width: thin;
+}
+
+.import-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.import-body::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--color-brand) 32%, transparent);
+}
+
+.import-control {
+  width: 100%;
+  border: 0;
+  border-radius: 0.75rem;
+  background-color: color-mix(
+    in oklch,
+    var(--color-background) 62%,
+    transparent
+  );
+  padding-inline: 0.75rem;
+  color: var(--color-foreground);
+  font-size: 12.5px;
+  line-height: 1.35;
+  outline: none;
+  box-shadow:
+    0 0 0 1px color-mix(in oklch, var(--color-foreground) 9%, transparent),
+    inset 0 1px 0 color-mix(in oklch, white 5%, transparent);
+  transition:
+    background-color 180ms ease,
+    box-shadow 220ms ease;
+}
+
+.import-control::placeholder {
+  color: color-mix(
+    in oklch,
+    var(--color-muted-foreground) 62%,
+    transparent
+  );
+}
+
+.import-control:hover {
+  box-shadow:
+    0 0 0 1px color-mix(in oklch, var(--color-brand) 24%, transparent),
+    inset 0 1px 0 color-mix(in oklch, white 6%, transparent);
+}
+
+.import-control:focus {
+  background-color: color-mix(
+    in oklch,
+    var(--color-card) 82%,
+    var(--color-brand) 6%
+  );
+  box-shadow:
+    0 0 0 1.5px color-mix(in oklch, var(--color-brand) 60%, transparent),
+    0 12px 28px -18px color-mix(in oklch, var(--color-brand) 72%, transparent);
+}
+
+.import-control:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.import-control.import-input {
+  height: 2.5rem;
+}
+
+.import-control.import-control-icon {
+  padding-left: 2.2rem;
+}
+
+.import-control.import-select {
+  cursor: pointer;
+  appearance: none;
+  padding-right: 2.2rem;
+}
+
+.import-select option {
+  background-color: var(--color-card);
+  color: var(--color-foreground);
+}
+
+.import-control.import-textarea {
+  display: block;
+  min-height: 7.5rem;
+  resize: none;
+  padding: 0.75rem 0.95rem;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+/* SmoothButton: pointer-tracked spotlight + primary action polish */
+.smooth-button-spotlight {
+  background: radial-gradient(
+    110px circle at var(--smooth-glow-x, 50%) var(--smooth-glow-y, 50%),
+    rgb(255 255 255 / 0.3),
+    transparent 68%
+  );
+}
+
+.smooth-button-glow:hover {
+  box-shadow:
+    0 12px 28px -12px color-mix(in oklab, var(--btn, var(--color-brand)) 78%, transparent),
+    inset 0 1px 0 rgb(255 255 255 / 0.18);
+}
+
+@keyframes smooth-button-shine {
+  0% {
+    opacity: 0;
+    transform: translateX(0) skewX(-18deg);
+  }
+  18% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(520%) skewX(-18deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .import-body {
+    scroll-behavior: auto;
+  }
+}
+
+@keyframes auth-cta-pulse {
+  0%, 100% { opacity: 0.55; transform: scale(0.94); }
+  50% { opacity: 1; transform: scale(1.08); }
 }

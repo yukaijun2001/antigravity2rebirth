@@ -7,6 +7,7 @@ import type { SystemSettings } from "../types";
 import SmoothButton from "../components/smoothui/smooth-button";
 import Switch from "../components/smoothui/switch";
 import { toast } from "../components/smoothui/toast";
+import { ResourceCapacityPanel } from "../components/ResourceCapacityPanel";
 
 interface Props {
   onSaved: () => void;
@@ -16,6 +17,7 @@ export const SettingsPage: React.FC<Props> = ({ onSaved }) => {
   const [form, setForm] = useState<SystemSettings | null>(null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [resourceRefreshKey, setResourceRefreshKey] = useState(0);
 
   useEffect(() => {
     api.getSettings().then(setForm);
@@ -34,6 +36,7 @@ export const SettingsPage: React.FC<Props> = ({ onSaved }) => {
       setForm(updated);
       setNotice("全局配置已保存并立即生效");
       toast.success("全局调度配置已保存并生效");
+      setResourceRefreshKey((value) => value + 1);
       onSaved();
     } finally {
       setSaving(false);
@@ -49,7 +52,7 @@ export const SettingsPage: React.FC<Props> = ({ onSaved }) => {
   };
 
   return (
-    <div className="max-w-3xl space-y-5">
+    <div className="max-w-5xl space-y-5">
       {notice && (
         <motion.div
           initial={{ opacity: 0, y: -6 }}
@@ -73,6 +76,14 @@ export const SettingsPage: React.FC<Props> = ({ onSaved }) => {
             <PlayCircle className="w-3.5 h-3.5" /> 立即触发一轮定时扫描
           </SmoothButton>
         </div>
+
+        <ResourceCapacityPanel
+          form={form}
+          onChange={(patch) =>
+            setForm((current) => (current ? { ...current, ...patch } : current))
+          }
+          refreshKey={resourceRefreshKey}
+        />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
@@ -162,14 +173,17 @@ export const SettingsPage: React.FC<Props> = ({ onSaved }) => {
           </div>
 
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-foreground mb-1.5">noVNC 对外访问基址（Docker 服务器部署时填服务器 IP 或域名）</label>
+            <label className="block text-xs font-medium text-foreground mb-1.5">noVNC 对外访问基址（填 Web 控制台对外地址，noVNC 自动复用该端口）</label>
             <input
               type="text"
               value={form.novnc_public_base_url}
               onChange={(e) => setForm({ ...form, novnc_public_base_url: e.target.value })}
-              placeholder="http://your-server-ip:6080"
+              placeholder="http://your-server-ip:10006"
               className="smooth-input mono"
             />
+            <p className="text-[11px] text-muted-foreground mt-1">
+              服务器部署填 http://服务器IP:10006 或 https://域名；noVNC 会经 /novnc/&lt;端口&gt;/ 同端口代理，无需额外开放 6080-6085。
+            </p>
           </div>
         </div>
 

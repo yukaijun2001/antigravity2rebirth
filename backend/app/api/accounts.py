@@ -350,6 +350,7 @@ def get_account_detail(account_id: int, db: Session = Depends(get_db)) -> dict[s
         "screenshots": [
             ScreenshotOut(
                 **{c.name: getattr(s, c.name) for c in ScreenshotEvidence.__table__.columns},
+                account_email=acc.email,
                 url=f"/api/screenshots/{s.id}/image",
             ).model_dump()
             for s in shots

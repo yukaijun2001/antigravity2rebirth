@@ -1,0 +1,13 @@
+[Unit]
+Description=Antigravity host resource autoscaling agent
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+EnvironmentFile=/etc/default/antigravity-resource-agent
+WorkingDirectory=/
+ExecStart=/usr/bin/env python3 ${RESOURCE_AGENT_ROOT}/deploy/resource_agent.py --root ${RESOURCE_AGENT_ROOT} --once
+TimeoutStartSec=600
+Nice=10

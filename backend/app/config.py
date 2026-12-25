@@ -45,14 +45,14 @@ class Settings(BaseSettings):
     default_appeal_cooldown_hours: int = 24
     default_screenshot_policy: str = "every_check"  # every_check | key_events | off
     default_appeal_mode: str = "browser_hybrid"  # browser_hybrid | http
-    default_auto_appeal: bool = True
+    default_auto_appeal: bool = False
     default_proxy_url: str = ""
 
     # Concurrency & Scheduler
     http_concurrency: int = 20
     browser_concurrency: int = 3
     scheduler_poll_seconds: int = 30
-    scheduler_enabled: bool = True
+    scheduler_enabled: bool = False
 
     # Resource autoscaling policy (consumed by host-side systemd resource agent)
     resource_autoscale_enabled: bool = True

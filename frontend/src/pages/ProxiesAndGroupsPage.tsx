@@ -77,7 +77,7 @@ export const ProxiesAndGroupsPage: React.FC<Props> = ({ proxies, groups, onRefre
       appeal_cooldown_hours: groupCooldown ? Number(groupCooldown) : null,
       screenshot_policy: groupShotPolicy || null,
       appeal_mode: groupAppealMode || null,
-      auto_appeal: true,
+      auto_appeal: false,
     });
     setGroupName("");
     const text = `已创建分组 ${createdName}`;

@@ -77,7 +77,7 @@ def get_dashboard_summary(db: Session = Depends(get_db)) -> DashboardSummary:
         total_proxies=total_proxies,
         healthy_proxies=healthy_proxies,
         total_appeals_submitted=total_appeals_submitted,
-        scheduler_enabled=bool(runtime_cfg.get("scheduler_enabled", True)),
+        scheduler_enabled=bool(runtime_cfg.get("scheduler_enabled", False)),
     )
 
 

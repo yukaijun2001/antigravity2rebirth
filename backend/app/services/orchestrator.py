@@ -115,7 +115,7 @@ class TaskOrchestrator:
         dispatched: list[int] = []
         with session_factory() as db:
             runtime_cfg = get_runtime_settings(db)
-            if not runtime_cfg.get("scheduler_enabled", True):
+            if not runtime_cfg.get("scheduler_enabled", False):
                 return dispatched
             now = utcnow()
             due_accounts = (

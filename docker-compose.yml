@@ -32,6 +32,7 @@ services:
     build:
       context: .
       dockerfile: deploy/Dockerfile.backend
+    init: true
     restart: unless-stopped
     mem_limit: ${BACKEND_MEM_LIMIT:-3072m}
     shm_size: ${BACKEND_SHM_SIZE:-4g}

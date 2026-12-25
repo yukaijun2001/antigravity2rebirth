@@ -254,6 +254,11 @@ body {
   color: var(--color-foreground);
 }
 
+/* 吸顶导航高度约 128px：滚动定位时给目标元素留出空间，避免被顶栏遮挡 */
+html {
+  scroll-padding-top: 140px;
+}
+
 #root {
   min-height: 100vh;
 }

@@ -233,6 +233,9 @@ export interface SystemSettings {
   resource_disk_high_watermark_percent: number;
   resource_disk_target_percent: number;
   resource_disk_expand_step_gb: number;
+  captcha_solver_enabled: boolean;
+  captcha_solver_api_key: string;
+  captcha_solver_timeout_seconds: number;
 }
 
 export interface TotpPreview {

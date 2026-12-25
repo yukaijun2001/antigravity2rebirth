@@ -46,6 +46,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       SECRET_KEY: ${SECRET_KEY:-}
       SECRET_KEY_FILE: /app/data/.fernet.key
+      SESSION_SECRET_FILE: /app/data/.session.key
       AUTH_REQUIRED: ${AUTH_REQUIRED:-true}
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
       DATA_DIR: /app/data
@@ -59,6 +60,9 @@ services:
       HTTP_CONCURRENCY: ${HTTP_CONCURRENCY:-20}
       BROWSER_CONCURRENCY: ${BROWSER_CONCURRENCY:-3}
       NOVNC_PUBLIC_BASE_URL: ${NOVNC_PUBLIC_BASE_URL:-http://127.0.0.1:10006}
+      CAPTCHA_SOLVER_ENABLED: ${CAPTCHA_SOLVER_ENABLED:-false}
+      CAPTCHA_SOLVER_API_KEY: ${CAPTCHA_SOLVER_API_KEY:-}
+      CAPTCHA_SOLVER_TIMEOUT_SECONDS: ${CAPTCHA_SOLVER_TIMEOUT_SECONDS:-180}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:10006,http://localhost:10006}
     volumes:
       - ./data:/app/data

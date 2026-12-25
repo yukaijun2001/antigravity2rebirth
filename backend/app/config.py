@@ -76,6 +76,14 @@ class Settings(BaseSettings):
     novnc_max_slots: int = 6
     manual_takeover_timeout_seconds: int = 600
 
+    # Automatic reCAPTCHA solving (nocaptcha.io)
+    captcha_solver_enabled: bool = False
+    captcha_solver_api_key: str = ""
+    captcha_solver_timeout_seconds: int = 180
+    captcha_solver_endpoint_base: str = (
+        "https://api.nocaptcha.io/api/wanda/recaptcha"
+    )
+
     # CORS
     cors_origins: str = "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:3000,http://localhost:3000"
 

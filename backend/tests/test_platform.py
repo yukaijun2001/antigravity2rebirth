@@ -907,3 +907,31 @@ def test_enqueue_all_accounts_commits_before_submit(
     assert len(queued) == 2
     assert len(calls) == 2
     assert all(call[2] == "all-commit-test" for call in calls)
+
+
+def test_captcha_solver_settings_persist(client: TestClient):
+    """打码器默认关闭；开关、User-Token 与超时可通过全局配置持久化。"""
+    initial = client.get("/api/settings")
+    assert initial.status_code == 200
+    defaults = initial.json()
+    assert defaults["captcha_solver_enabled"] is False
+    assert defaults["captcha_solver_api_key"] == ""
+    assert defaults["captcha_solver_timeout_seconds"] == 180
+
+    defaults.update(
+        {
+            "captcha_solver_enabled": True,
+            "captcha_solver_api_key": "nocaptcha-user-token",
+            "captcha_solver_timeout_seconds": 240,
+        }
+    )
+    updated = client.put("/api/settings", json=defaults)
+    assert updated.status_code == 200
+    assert updated.json()["captcha_solver_enabled"] is True
+    assert updated.json()["captcha_solver_api_key"] == "nocaptcha-user-token"
+    assert updated.json()["captcha_solver_timeout_seconds"] == 240
+
+    persisted = client.get("/api/settings").json()
+    assert persisted["captcha_solver_enabled"] is True
+    assert persisted["captcha_solver_api_key"] == "nocaptcha-user-token"
+    assert persisted["captcha_solver_timeout_seconds"] == 240

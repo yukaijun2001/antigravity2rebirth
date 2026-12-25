@@ -21,7 +21,9 @@ from app.services.antigravity_http import (
     decode_batchexecute_response,
     map_appeal_outcome,
 )
+from app.services.captcha_solver import CaptchaSolverConfig
 from app.services.novnc_manager import DisplaySlot, get_novnc_manager
+from app.services.recaptcha_browser import solve_recaptcha_with_nocaptcha
 
 
 class BrowserAuthError(RuntimeError):
@@ -274,6 +276,33 @@ def _handle_manual_takeover(
     page.wait_for_timeout(1500)
 
 
+def _handle_captcha_gate(
+    page: Page,
+    context: BrowserContext,
+    account_id: int,
+    reason: str,
+    slot: DisplaySlot,
+    takeover_cb: TakeoverCallback | None,
+    log: list[str],
+    *,
+    captcha_solver: CaptchaSolverConfig | None,
+    proxy_url: str | None,
+) -> None:
+    if (
+        captcha_solver is not None
+        and captcha_solver.enabled
+        and solve_recaptcha_with_nocaptcha(
+            page,
+            context,
+            captcha_solver,
+            proxy_url=proxy_url,
+            log=log,
+        )
+    ):
+        return
+    _handle_manual_takeover(page, account_id, reason, slot, takeover_cb, log)
+
+
 def login_google_headed(
     account_id: int,
     email: str,
@@ -284,6 +313,7 @@ def login_google_headed(
     takeover_cb: TakeoverCallback | None = None,
     log: list[str] | None = None,
     public_novnc_base_url: str | None = None,
+    captcha_solver: CaptchaSolverConfig | None = None,
 ) -> BrowserLoginResult:
     """
     Execute real headed Google Chrome login for https://antigravity.google.com/appeal:
@@ -326,7 +356,17 @@ def login_google_headed(
                     gate = _detect_manual_gate(page)
                     if gate:
                         captcha_triggered = True
-                        _handle_manual_takeover(page, account_id, gate, slot, takeover_cb, logs)
+                        _handle_captcha_gate(
+                            page,
+                            context,
+                            account_id,
+                            gate,
+                            slot,
+                            takeover_cb,
+                            logs,
+                            captcha_solver=captcha_solver,
+                            proxy_url=proxy_url,
+                        )
 
                 # Step 2: Password
                 if _is_google_accounts(page.url):
@@ -338,7 +378,17 @@ def login_google_headed(
                             gate = _detect_manual_gate(page)
                             if gate:
                                 captcha_triggered = True
-                                _handle_manual_takeover(page, account_id, gate, slot, takeover_cb, logs)
+                                _handle_captcha_gate(
+                                    page,
+                                    context,
+                                    account_id,
+                                    gate,
+                                    slot,
+                                    takeover_cb,
+                                    logs,
+                                    captcha_solver=captcha_solver,
+                                    proxy_url=proxy_url,
+                                )
                     if _is_google_accounts(page.url) and page.locator('input[type="password"]').count() > 0:
                         pwd_input.wait_for(timeout=15000)
                         pwd_input.fill(password)
@@ -352,7 +402,17 @@ def login_google_headed(
                         gate = _detect_manual_gate(page)
                         if gate:
                             captcha_triggered = True
-                            _handle_manual_takeover(page, account_id, gate, slot, takeover_cb, logs)
+                            _handle_captcha_gate(
+                                page,
+                                context,
+                                account_id,
+                                gate,
+                                slot,
+                                takeover_cb,
+                                logs,
+                                captcha_solver=captcha_solver,
+                                proxy_url=proxy_url,
+                            )
 
                 # Step 3: 2FA (Authenticator / TOTP; fallback to "Try another way")
                 if _is_google_accounts(page.url):
@@ -418,7 +478,17 @@ def login_google_headed(
                 if not _is_antigravity_appeal(page.url):
                     gate = _detect_manual_gate(page) or f"Sign-in did not land on /appeal (current: {page.url})"
                     captcha_triggered = True
-                    _handle_manual_takeover(page, account_id, gate, slot, takeover_cb, logs)
+                    _handle_captcha_gate(
+                        page,
+                        context,
+                        account_id,
+                        gate,
+                        slot,
+                        takeover_cb,
+                        logs,
+                        captcha_solver=captcha_solver,
+                        proxy_url=proxy_url,
+                    )
                     if not _is_antigravity_appeal(page.url):
                         page.goto(APPEAL_URL, wait_until="domcontentloaded", timeout=30000)
                         page.wait_for_timeout(2000)

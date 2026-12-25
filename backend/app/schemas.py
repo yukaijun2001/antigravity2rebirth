@@ -326,6 +326,9 @@ class SystemSettingsSchema(BaseModel):
     resource_disk_high_watermark_percent: int = Field(default=80, ge=50, le=95)
     resource_disk_target_percent: int = Field(default=65, ge=30, le=90)
     resource_disk_expand_step_gb: int = Field(default=10, ge=1, le=4096)
+    captcha_solver_enabled: bool = False
+    captcha_solver_api_key: str = Field(default="", max_length=512)
+    captcha_solver_timeout_seconds: int = Field(default=180, ge=10, le=600)
 
 
 class ResourceHostOut(BaseModel):

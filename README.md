@@ -9,6 +9,7 @@
   - **HTTP 协议引擎（`curl_cffi`）**：直接调用 `https://antigravity.google.com/appeal` 与 `batchexecute` RPC（`x1XYxc` 查官方状态，`UA1Goc` 提交申诉），支撑千级账号高并发巡检。
   - **有头 Chrome 辅助引擎（Playwright + 真实桌面 Chrome + Xvfb）**：在 Cookie 缺失或过期时执行完整 Google 登录（邮箱 → 密码 → 自动计算 6 位 TOTP / `Try another way` 切 Authenticator），并将有效 Cookie 回流给 HTTP 引擎；默认申诉采用 `browser_hybrid` 模式以捕获真实 `Your appeal is under review...` 瞬时页面截图。
   - **noVNC 人工接管**：登录遇到 CAPTCHA / Google 风控时，暂停在当前 Chrome 实例、代理与 Cookie 上下文中，通过 Xvfb + x11vnc + websockify 暴露实时画面，在 React 弹窗中完成人机验证后一键恢复继续执行。
+  - **nocaptcha.io 自动打码**：可在“调度配置”启用 reCAPTCHA 自动求解。系统识别当前 Google 登录页的 sitekey、类型与 action，将 Token 及配套 UA / CH 指纹注入同一个有头 Chrome 会话；关闭、缺少 Token、接口失败或页面未推进时，自动回退原 noVNC 人工接管。
   - **双状态模型**：严格区分官方接口事实（`official_state`: `ACTIVE / APPEALABLE_SUSPENDED / FAMILY_MANAGER_RESTRICTED`）与本地申诉回执（`appeal_state`: `NOT_SUBMITTED / ACCEPTED_PENDING_REVIEW / RESOLVED_ACTIVE`），解决官网刷新后 `x1XYxc` 仍返回 `[2]` 导致的误重复申诉问题。
 - **前端（React + TypeScript + Tailwind CSS + Vite）**：
   - 账号管理、批量导入（支持 `邮箱----密码`、`邮箱----密码----2FA Secret`、CSV、JSON）、本地 TOTP 校验器、粘性代理池与分组策略、截图留证、执行日志、noVNC 弹窗接管、全局调度配置。
@@ -83,6 +84,7 @@ cd antigravity2rebirth
 - Web 控制台：`http://<服务器IP>:10006`
 - 首次部署后的业务参数在 Web 控制台“调度配置”中设置，无需修改代码或 `.env`；noVNC 单端口代理会自动沿用浏览器当前访问的域名/IP（旧版遗留的 `127.0.0.1` 地址也会自动纠正）
 - “调度配置 → 弹性资源扩容”可设置内存预算、账号增量、宿主机安全占比、磁盘水位与扩容步长；保存后立即触发宿主机代理巡检
+- “调度配置 → 人机验证自动打码”可启用/关闭 nocaptcha.io，并设置 User-Token 与请求超时；账号配置了代理时会自动把该代理传给打码请求，未配置则使用打码服务默认出口
 - 更新部署：再次执行 `./deploy.sh`
 - 查看参数：`./deploy.sh --help`；仅校验配置：`./deploy.sh --dry-run --no-pull`
 - 如确实需要绕过 Nginx 直连 noVNC，可将 `.env` 中 `NOVNC_BIND_HOST` 改为 `0.0.0.0` 并放行 `6080-6085`（x11vnc 无密码，不建议公网暴露）

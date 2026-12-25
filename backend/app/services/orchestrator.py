@@ -30,6 +30,7 @@ from app.services.antigravity_http import (
     AntigravityHttpClient,
     SessionExpiredError,
 )
+from app.services.captcha_solver import CaptchaSolverConfig
 from app.services.headed_browser import (
     capture_status_screenshot_browser,
     login_google_headed,
@@ -250,6 +251,7 @@ class TaskOrchestrator:
             totp_secret = vault.decrypt(account.totp_secret_encrypted)
             cookies: list[dict[str, Any]] | None = vault.decrypt_json(account.cookies_encrypted)
             novnc_base = runtime_cfg.get("novnc_public_base_url") or settings.novnc_public_base_url
+            captcha_solver = CaptchaSolverConfig.from_runtime_settings(runtime_cfg)
 
         logs.append(f"[START] account={email} action={action} trigger={trigger} proxy={proxy_masked}")
 
@@ -381,6 +383,7 @@ class TaskOrchestrator:
                         takeover_cb=on_takeover,
                         log=logs,
                         public_novnc_base_url=novnc_base,
+                        captcha_solver=captcha_solver,
                     )
                     cookies = login_res.cookies
                     login_screenshot_path = login_res.screenshot_path

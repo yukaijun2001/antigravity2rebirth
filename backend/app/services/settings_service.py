@@ -32,6 +32,9 @@ MANAGED_KEYS = (
     "resource_disk_high_watermark_percent",
     "resource_disk_target_percent",
     "resource_disk_expand_step_gb",
+    "captcha_solver_enabled",
+    "captcha_solver_api_key",
+    "captcha_solver_timeout_seconds",
 )
 
 
@@ -57,6 +60,9 @@ def get_runtime_settings(db: Session) -> dict[str, Any]:
         "resource_disk_high_watermark_percent": cfg.resource_disk_high_watermark_percent,
         "resource_disk_target_percent": cfg.resource_disk_target_percent,
         "resource_disk_expand_step_gb": cfg.resource_disk_expand_step_gb,
+        "captcha_solver_enabled": cfg.captcha_solver_enabled,
+        "captcha_solver_api_key": cfg.captcha_solver_api_key,
+        "captcha_solver_timeout_seconds": cfg.captcha_solver_timeout_seconds,
     }
     rows = db.query(SystemSetting).filter(SystemSetting.key.in_(MANAGED_KEYS)).all()
     for row in rows:

@@ -173,7 +173,7 @@ export const SettingsPage: React.FC<Props> = ({ onSaved }) => {
           </div>
 
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-foreground mb-1.5">noVNC 对外访问基址（填 Web 控制台对外地址，noVNC 自动复用该端口）</label>
+            <label className="block text-xs font-medium text-foreground mb-1.5">noVNC 对外访问基址（可选，单端口代理会自动沿用当前访问域名）</label>
             <input
               type="text"
               value={form.novnc_public_base_url}
@@ -182,7 +182,7 @@ export const SettingsPage: React.FC<Props> = ({ onSaved }) => {
               className="smooth-input mono"
             />
             <p className="text-[11px] text-muted-foreground mt-1">
-              服务器部署填 http://服务器IP:10006 或 https://域名；noVNC 会经 /novnc/&lt;端口&gt;/ 同端口代理，无需额外开放 6080-6085。
+              留默认即可：浏览器会通过当前控制台的域名或 IP 访问 /novnc/&lt;端口&gt;/，无需额外开放 6080-6085；仅在子路径部署或直连 6080-6085 时才需修改。
             </p>
           </div>
         </div>

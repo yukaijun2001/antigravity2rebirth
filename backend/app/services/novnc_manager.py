@@ -21,6 +21,11 @@ def build_novnc_url(public_base_url: str, ws_port: int) -> str:
     - Direct websockify port (e.g. http://server:6080): ws_port matches the URL port.
     - Single-port reverse proxy (e.g. http://server:10006): noVNC is proxied by the
       frontend Nginx under /novnc/<ws_port>/ so only the console port must be opened.
+
+    The reverse-proxy mode deliberately returns a root-relative URL. The browser then
+    resolves it against the origin that actually served the console, so a server
+    configured as 127.0.0.1 still works when operators open it through a LAN IP,
+    public IP or domain name.
     """
     parsed = urlparse(public_base_url.strip().rstrip("/"))
     scheme = parsed.scheme or "http"
@@ -37,7 +42,7 @@ def build_novnc_url(public_base_url: str, ws_port: int) -> str:
     # noVNC 前端会拼接 "'/' + path"，因此 query 中的 path 不能以 "/" 开头。
     ws_path = quote(f"{prefix}/websockify".lstrip("/"), safe="/")
     return (
-        f"{scheme}://{netloc}{prefix}/vnc.html"
+        f"{prefix}/vnc.html"
         f"?autoconnect=1&resize=scale&reconnect=1&path={ws_path}"
     )
 

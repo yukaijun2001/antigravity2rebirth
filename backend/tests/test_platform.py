@@ -320,12 +320,12 @@ def test_build_novnc_url_direct_and_single_port_proxy():
 
     proxied = build_novnc_url("http://1.2.3.4:10006", 6080)
     assert proxied == (
-        "http://1.2.3.4:10006/novnc/6080/vnc.html"
+        "/novnc/6080/vnc.html"
         "?autoconnect=1&resize=scale&reconnect=1&path=novnc/6080/websockify"
     )
 
     with_subpath = build_novnc_url("https://example.com/ag/", 6081)
-    assert with_subpath.startswith("https://example.com/ag/novnc/6081/vnc.html?")
+    assert with_subpath.startswith("/ag/novnc/6081/vnc.html?")
     assert "path=ag/novnc/6081/websockify" in with_subpath
 
 

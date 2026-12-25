@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { MonitorPlay, CheckCircle2, Ban, ExternalLink, RefreshCw } from "lucide-react";
 import { api } from "../api/client";
 import type { TakeoverSession } from "../types";
+import { resolveNoVncUrl } from "../lib/novnc";
 import BorderBeam from "./smoothui/border-beam";
 import Dialog from "./smoothui/dialog";
 import SmoothButton from "./smoothui/smooth-button";
@@ -17,6 +18,7 @@ export const NoVncModal: React.FC<Props> = ({ session, onClose, onResolved }) =>
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [frameKey, setFrameKey] = useState(0);
+  const novncUrl = resolveNoVncUrl(session?.novnc_url);
 
   const handleResume = async () => {
     if (!session) return;
@@ -67,7 +69,7 @@ export const NoVncModal: React.FC<Props> = ({ session, onClose, onResolved }) =>
               <MonitorPlay className="w-3.5 h-3.5" />
               <span>原 Chrome 实例、代理与 Cookie 上下文已锁定保持</span>
             </div>
-            {session.novnc_url && (
+            {novncUrl && (
               <div className="flex items-center gap-2">
                 <SmoothButton
                   type="button"
@@ -78,7 +80,7 @@ export const NoVncModal: React.FC<Props> = ({ session, onClose, onResolved }) =>
                   <RefreshCw className="w-3.5 h-3.5" /> 重连画面
                 </SmoothButton>
                 <a
-                  href={session.novnc_url}
+                  href={novncUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 h-7 px-2.5 text-xs font-medium rounded-sm border border-border bg-card text-foreground hover:bg-primary state-transition"
@@ -102,10 +104,10 @@ export const NoVncModal: React.FC<Props> = ({ session, onClose, onResolved }) =>
             colorTo="#6366f1"
             className="flex-1 rounded-xl bg-zinc-950 min-h-[380px] flex items-center justify-center overflow-hidden"
           >
-            {session.novnc_url ? (
+            {novncUrl ? (
               <iframe
                 key={frameKey}
-                src={session.novnc_url}
+                src={novncUrl}
                 title={`noVNC-${session.id}`}
                 className="w-full h-[60vh] border-0 bg-zinc-950"
               />

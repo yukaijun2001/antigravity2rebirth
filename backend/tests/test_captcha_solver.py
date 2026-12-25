@@ -269,3 +269,136 @@ def test_solver_fingerprint_applies_complete_client_hints():
         "brand": "Google Chrome",
         "version": "131",
     }
+
+
+def test_solver_retries_with_fresh_challenge_after_google_rejects_token(monkeypatch):
+    from app.services import recaptcha_browser as rb
+    from app.services.captcha_solver import CaptchaSolverConfig, CaptchaSolution, RecaptchaChallenge
+
+    counts = {"solve": 0, "inject": 0}
+
+    class FakePage:
+        url = "https://accounts.google.com/v3/signin/challenge/recaptcha?TL=abc"
+
+        def on(self, *_args, **_kwargs):
+            pass
+
+        def reload(self, **_kwargs):
+            pass
+
+        def wait_for_timeout(self, _ms):
+            pass
+
+    class FakeClient:
+        def __init__(self, _config):
+            pass
+
+        def solve(self, _challenge, proxy_url=None):
+            counts["solve"] += 1
+            return CaptchaSolution(
+                token=f"token-{counts['solve']}",
+                user_agent="Mozilla/5.0 Test",
+                sec_ch_ua='"Chrome";v="1"',
+                request_id="rid",
+                cost="1ms",
+                raw={},
+            )
+
+    challenge = RecaptchaChallenge(
+        sitekey="6Lc-signin",
+        referer=FakePage.url,
+        title="Verify it's you",
+        size="normal",
+        enterprise=True,
+        sa="sa-value",
+        s="s-value",
+    )
+
+    def fake_inject(_page, _token):
+        counts["inject"] += 1
+        return rb.RecaptchaInjectionResult(response_fields=1, callbacks_called=1)
+
+    decisions = iter([False, True])
+
+    monkeypatch.setattr(
+        rb, "detect_recaptcha_challenge", lambda *_a, **_k: challenge
+    )
+    monkeypatch.setattr(rb, "apply_solver_fingerprint", lambda *_a, **_k: None)
+    monkeypatch.setattr(rb, "inject_recaptcha_token", fake_inject)
+    monkeypatch.setattr(rb, "advance_after_token", lambda *_a, **_k: next(decisions))
+    monkeypatch.setattr(rb, "summarize_recaptcha_frames", lambda _page: "-")
+    monkeypatch.setattr(rb, "NoCaptchaClient", FakeClient)
+
+    logs: list[str] = []
+    solved = rb.solve_recaptcha_with_nocaptcha(
+        FakePage(),
+        object(),
+        CaptchaSolverConfig(enabled=True, api_key="token"),
+        proxy_url=None,
+        log=logs,
+        max_attempts=3,
+    )
+
+    assert solved is True
+    assert counts == {"solve": 2, "inject": 2}
+    assert any("Retrying with a fresh challenge (attempt 2/3)" in line for line in logs)
+    assert logs[-1] == "[CAPTCHA] reCAPTCHA passed automatically; login flow resumed"
+
+
+def test_solver_gives_up_after_configured_attempts(monkeypatch):
+    from app.services import recaptcha_browser as rb
+    from app.services.captcha_solver import CaptchaSolverConfig, CaptchaSolution, RecaptchaChallenge
+
+    solves = {"count": 0}
+
+    class FakePage:
+        url = "https://accounts.google.com/v3/signin/challenge/recaptcha?TL=abc"
+
+        def on(self, *_args, **_kwargs):
+            pass
+
+        def reload(self, **_kwargs):
+            pass
+
+        def wait_for_timeout(self, _ms):
+            pass
+
+    class FakeClient:
+        def __init__(self, _config):
+            pass
+
+        def solve(self, _challenge, proxy_url=None):
+            solves["count"] += 1
+            return CaptchaSolution(
+                token="token", user_agent="UA", sec_ch_ua="", request_id="rid", cost="1ms", raw={}
+            )
+
+    challenge = RecaptchaChallenge(
+        sitekey="6Lc-signin", referer=FakePage.url, title="Verify it's you", enterprise=True, s="s-value"
+    )
+
+    monkeypatch.setattr(rb, "detect_recaptcha_challenge", lambda *_a, **_k: challenge)
+    monkeypatch.setattr(rb, "apply_solver_fingerprint", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        rb,
+        "inject_recaptcha_token",
+        lambda *_a, **_k: rb.RecaptchaInjectionResult(response_fields=1, callbacks_called=1),
+    )
+    monkeypatch.setattr(rb, "advance_after_token", lambda *_a, **_k: False)
+    monkeypatch.setattr(rb, "summarize_recaptcha_frames", lambda _page: "-")
+    monkeypatch.setattr(rb, "NoCaptchaClient", FakeClient)
+
+    logs: list[str] = []
+    solved = rb.solve_recaptcha_with_nocaptcha(
+        FakePage(),
+        object(),
+        CaptchaSolverConfig(enabled=True, api_key="token"),
+        proxy_url=None,
+        log=logs,
+        max_attempts=2,
+    )
+
+    assert solved is False
+    assert solves["count"] == 2
+    assert "after 2 attempt(s)" in logs[-1]
+    assert "falling back to noVNC manual takeover" in logs[-1]

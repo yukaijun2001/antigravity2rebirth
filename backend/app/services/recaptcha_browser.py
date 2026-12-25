@@ -438,6 +438,7 @@ def solve_recaptcha_with_nocaptcha(
     *,
     proxy_url: str | None,
     log: list[str],
+    max_attempts: int = 3,
 ) -> bool:
     try:
         challenge = detect_recaptcha_challenge(page, wait_seconds=6.0)
@@ -454,31 +455,7 @@ def solve_recaptcha_with_nocaptcha(
         )
         return False
 
-    kind = "enterprise" if challenge.enterprise else "universal"
-    log.append(
-        f"[CAPTCHA] Sending reCAPTCHA to nocaptcha.io "
-        f"(kind={kind}, sitekey={challenge.sitekey}, size={challenge.size}, "
-        f"action={challenge.action or '-'}, sa={'present' if challenge.sa else '-'}, "
-        f"s={'present' if challenge.s else '-'})"
-    )
-    log.append(
-        "[CAPTCHA] Anchor context before solve: "
-        f"s={_context_digest(challenge.s)}, sa={_context_digest(challenge.sa)}"
-    )
-    log.append(f"[CAPTCHA] Frames before solve: {summarize_recaptcha_frames(page)}")
-    previous_url = page.url
-    try:
-        solution = NoCaptchaClient(config).solve(challenge, proxy_url=proxy_url)
-    except CaptchaSolverError as exc:
-        log.append(f"[CAPTCHA] Auto-solve failed ({exc.code}): {exc}; falling back to noVNC manual takeover")
-        return False
-
-    log.append(
-        f"[CAPTCHA] Token received from nocaptcha.io "
-        f"(id={solution.request_id or '-'}, cost={solution.cost or '-'}, "
-        f"ua={'present' if solution.user_agent else '-'}, "
-        f"client_hints={'present' if solution.sec_ch_ua else '-'})"
-    )
+    token_holder: dict[str, str] = {"token": ""}
     network_events: list[str] = []
 
     def _event_text(value: str, limit: int = 260) -> str:
@@ -522,11 +499,12 @@ def solve_recaptcha_with_nocaptcha(
             if method.upper() == "GET" or "google.com" not in url:
                 return
             post_data = str(request.post_data or "")
+            token = token_holder["token"]
             network_events.append(
                 f"REQ {method} {_event_text(url, 180)} "
                 f"bytes={len(post_data)} "
                 f"has_recaptcha_field={'g-recaptcha-response' in post_data} "
-                f"has_solver_token={solution.token[:24] in post_data}"
+                f"has_solver_token={bool(token) and token[:24] in post_data}"
             )
             del network_events[:-18]
         except Exception:
@@ -541,67 +519,126 @@ def solve_recaptcha_with_nocaptcha(
                 page.on(event_name, handler)
             except Exception:
                 pass
-    try:
-        apply_solver_fingerprint(context, page, solution)
-        # Re-create the Google challenge under the exact User-Agent supplied by
-        # the solver before attaching the token. Changing navigator.userAgent
-        # after reCAPTCHA has bootstrapped can leave its iframe bound to the
-        # previous fingerprint, which Google rejects as "Something went wrong".
+
+    attempts = max(1, int(max_attempts))
+    for attempt in range(1, attempts + 1):
+        if attempt > 1:
+            log.append(
+                f"[CAPTCHA] Retrying with a fresh challenge (attempt {attempt}/{attempts})"
+            )
+        kind = "enterprise" if challenge.enterprise else "universal"
+        log.append(
+            f"[CAPTCHA] Sending reCAPTCHA to nocaptcha.io "
+            f"(kind={kind}, sitekey={challenge.sitekey}, size={challenge.size}, "
+            f"action={challenge.action or '-'}, sa={'present' if challenge.sa else '-'}, "
+            f"s={'present' if challenge.s else '-'})"
+        )
+        log.append(
+            "[CAPTCHA] Anchor context before solve: "
+            f"s={_context_digest(challenge.s)}, sa={_context_digest(challenge.sa)}"
+        )
+        log.append(f"[CAPTCHA] Frames before solve: {summarize_recaptcha_frames(page)}")
+        previous_url = page.url
+        try:
+            solution = NoCaptchaClient(config).solve(challenge, proxy_url=proxy_url)
+        except CaptchaSolverError as exc:
+            log.append(
+                f"[CAPTCHA] Auto-solve failed ({exc.code}): {exc}; "
+                "falling back to noVNC manual takeover"
+            )
+            return False
+
+        token_holder["token"] = solution.token
+        log.append(
+            f"[CAPTCHA] Token received from nocaptcha.io "
+            f"(attempt {attempt}/{attempts}, id={solution.request_id or '-'}, "
+            f"cost={solution.cost or '-'}, "
+            f"ua={'present' if solution.user_agent else '-'}, "
+            f"client_hints={'present' if solution.sec_ch_ua else '-'})"
+        )
+
+        try:
+            apply_solver_fingerprint(context, page, solution)
+            # Re-create the Google challenge under the exact User-Agent supplied by
+            # the solver before attaching the token. Changing navigator.userAgent
+            # after reCAPTCHA has bootstrapped can leave its iframe bound to the
+            # previous fingerprint, which Google rejects as "Something went wrong".
+            try:
+                page.reload(wait_until="domcontentloaded", timeout=30000)
+                page.wait_for_timeout(1200)
+                refreshed = detect_recaptcha_challenge(page, wait_seconds=6.0)
+                if refreshed is None:
+                    raise RuntimeError("reCAPTCHA disappeared after fingerprint reload")
+                if refreshed.sitekey != challenge.sitekey:
+                    raise RuntimeError(
+                        f"sitekey changed after reload ({challenge.sitekey} -> {refreshed.sitekey})"
+                    )
+                log.append(f"[CAPTCHA] Frames after fingerprint reload: {summarize_recaptcha_frames(page)}")
+                context_changed = refreshed.s != challenge.s or refreshed.sa != challenge.sa
+                log.append(
+                    "[CAPTCHA] Anchor context after reload: "
+                    f"s={_context_digest(refreshed.s)}, sa={_context_digest(refreshed.sa)}, "
+                    f"changed={str(context_changed).lower()}"
+                )
+                previous_url = page.url
+                if context_changed:
+                    try:
+                        solution = NoCaptchaClient(config).solve(refreshed, proxy_url=proxy_url)
+                        token_holder["token"] = solution.token
+                        log.append(
+                            "[CAPTCHA] Re-solved with refreshed anchor context "
+                            f"(id={solution.request_id or '-'}, cost={solution.cost or '-'}, "
+                            f"ua={'present' if solution.user_agent else '-'})"
+                        )
+                    except CaptchaSolverError as exc:
+                        log.append(
+                            f"[CAPTCHA] Re-solve with refreshed anchor context failed ({exc.code}): {exc}; "
+                            "keeping the first token"
+                        )
+            except Exception as exc:
+                log.append(
+                    f"[CAPTCHA] Fingerprint-aligned page reload failed ({exc}); "
+                    "trying token injection on the existing page"
+                )
+            injected = inject_recaptcha_token(page, solution.token)
+            log.append(
+                f"[CAPTCHA] Injected token into {injected.response_fields} response field(s); "
+                f"invoked {injected.callbacks_called} callback(s), "
+                f"paths={list(injected.callback_paths) or '-'}, "
+                f"callback_errors={list(injected.callback_errors) or '-'}, "
+                f"callback_details={list(injected.callback_details) or '-'}, "
+                f"callback_keys={list(injected.callback_keys) or '-'}"
+            )
+            if advance_after_token(page, previous_url):
+                log.append("[CAPTCHA] reCAPTCHA passed automatically; login flow resumed")
+                return True
+            log.append(f"[CAPTCHA] Frames after token injection: {summarize_recaptcha_frames(page)}")
+        except Exception as exc:
+            log.append(f"[CAPTCHA] Browser token injection failed ({exc})")
+
+        if attempt >= attempts:
+            break
+        log.append(
+            f"[CAPTCHA] Attempt {attempt}/{attempts} did not pass "
+            "(Google kept the challenge); reloading for a fresh attempt"
+        )
         try:
             page.reload(wait_until="domcontentloaded", timeout=30000)
-            page.wait_for_timeout(1200)
-            refreshed = detect_recaptcha_challenge(page, wait_seconds=6.0)
-            if refreshed is None:
-                raise RuntimeError("reCAPTCHA disappeared after fingerprint reload")
-            if refreshed.sitekey != challenge.sitekey:
-                raise RuntimeError(
-                    f"sitekey changed after reload ({challenge.sitekey} -> {refreshed.sitekey})"
-                )
-            log.append(f"[CAPTCHA] Frames after fingerprint reload: {summarize_recaptcha_frames(page)}")
-            context_changed = refreshed.s != challenge.s or refreshed.sa != challenge.sa
-            log.append(
-                "[CAPTCHA] Anchor context after reload: "
-                f"s={_context_digest(refreshed.s)}, sa={_context_digest(refreshed.sa)}, "
-                f"changed={str(context_changed).lower()}"
-            )
-            previous_url = page.url
-            if context_changed:
-                try:
-                    solution = NoCaptchaClient(config).solve(refreshed, proxy_url=proxy_url)
-                    log.append(
-                        "[CAPTCHA] Re-solved with refreshed anchor context "
-                        f"(id={solution.request_id or '-'}, cost={solution.cost or '-'}, "
-                        f"ua={'present' if solution.user_agent else '-'})"
-                    )
-                except CaptchaSolverError as exc:
-                    log.append(
-                        f"[CAPTCHA] Re-solve with refreshed anchor context failed ({exc.code}): {exc}; "
-                        "keeping the first token"
-                    )
+            page.wait_for_timeout(1500)
+            refreshed_challenge = detect_recaptcha_challenge(page, wait_seconds=8.0)
         except Exception as exc:
             log.append(
-                f"[CAPTCHA] Fingerprint-aligned page reload failed ({exc}); "
-                "trying token injection on the existing page"
+                f"[CAPTCHA] Reload for retry failed ({exc}); "
+                "falling back to noVNC manual takeover"
             )
-        injected = inject_recaptcha_token(page, solution.token)
-        log.append(
-            f"[CAPTCHA] Injected token into {injected.response_fields} response field(s); "
-            f"invoked {injected.callbacks_called} callback(s), "
-            f"paths={list(injected.callback_paths) or '-'}, "
-            f"callback_errors={list(injected.callback_errors) or '-'}, "
-            f"callback_details={list(injected.callback_details) or '-'}, "
-            f"callback_keys={list(injected.callback_keys) or '-'}"
-        )
-        if advance_after_token(page, previous_url):
-            log.append("[CAPTCHA] reCAPTCHA passed automatically; login flow resumed")
-            return True
-        log.append(f"[CAPTCHA] Frames after token injection: {summarize_recaptcha_frames(page)}")
-    except Exception as exc:
-        log.append(
-            f"[CAPTCHA] Browser token injection failed ({exc}); "
-            "falling back to noVNC manual takeover"
-        )
-        return False
+            return False
+        if refreshed_challenge is None:
+            log.append(
+                "[CAPTCHA] reCAPTCHA widget missing after retry reload; "
+                "falling back to noVNC manual takeover"
+            )
+            return False
+        challenge = refreshed_challenge
 
     if network_events:
         log.append(
@@ -609,7 +646,7 @@ def solve_recaptcha_with_nocaptcha(
             + " | ".join(network_events[-5:])
         )
     log.append(
-        "[CAPTCHA] Token was injected but the page did not advance; "
+        f"[CAPTCHA] Token was injected but the page did not advance after {attempts} attempt(s); "
         "falling back to noVNC manual takeover"
     )
     return False

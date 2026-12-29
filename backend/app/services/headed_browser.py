@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from playwright.sync_api import Browser, BrowserContext, Page, sync_playwright
 
@@ -24,6 +24,7 @@ from app.services.antigravity_http import (
 from app.services.captcha_solver import CaptchaSolverConfig
 from app.services.novnc_manager import DisplaySlot, get_novnc_manager
 from app.services.recaptcha_browser import solve_recaptcha_with_nocaptcha
+from app.services.socks5_bridge import Socks5Bridge
 
 
 class BrowserAuthError(RuntimeError):
@@ -104,19 +105,50 @@ def detect_chrome_executable() -> str | None:
     return None
 
 
-def _playwright_proxy_config(proxy_url: str | None) -> dict[str, str] | None:
+def _playwright_proxy_session(
+    proxy_url: str | None,
+) -> tuple[dict[str, str] | None, Socks5Bridge | None]:
+    """生成 Playwright 的 proxy 配置；带认证的 SOCKS5 走本地 HTTP 桥。
+
+    Chromium 不支持带用户名/密码的 SOCKS5 代理，直接传入会抛
+    ``BrowserType.launch: Browser does not support socks5 proxy authentication``。
+    这类代理改为启动只监听 127.0.0.1 的 HTTP→SOCKS5 桥，Chromium 连本地桥即可。
+    """
     if not proxy_url:
-        return None
+        return None, None
     parsed = urlparse(proxy_url)
     if not parsed.hostname or not parsed.port:
-        return None
-    scheme = parsed.scheme or "http"
+        return None, None
+    scheme = (parsed.scheme or "http").lower()
+    username = unquote(parsed.username) if parsed.username is not None else None
+    password = unquote(parsed.password) if parsed.password is not None else None
+    if scheme in ("socks5", "socks5h") and (username is not None or password is not None):
+        bridge = Socks5Bridge(parsed.hostname, parsed.port, username, password).start()
+        return {"server": bridge.server_url}, bridge
     cfg: dict[str, str] = {"server": f"{scheme}://{parsed.hostname}:{parsed.port}"}
-    if parsed.username:
-        cfg["username"] = parsed.username
-    if parsed.password:
-        cfg["password"] = parsed.password
-    return cfg
+    if username is not None:
+        cfg["username"] = username
+    if password is not None:
+        cfg["password"] = password
+    return cfg, None
+
+
+class _BrowserHandle:
+    """绑定浏览器与本地 SOCKS5 桥：close() 时一并释放桥接端口。"""
+
+    def __init__(self, browser: Browser, bridge: Socks5Bridge | None) -> None:
+        self._browser = browser
+        self._bridge = bridge
+
+    def close(self) -> None:
+        try:
+            self._browser.close()
+        finally:
+            if self._bridge is not None:
+                self._bridge.close()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._browser, name)
 
 
 def _save_screenshot(page: Page, account_id: int, event_type: str) -> str:
@@ -190,7 +222,7 @@ def _launch_headed_context(
     slot: DisplaySlot,
     proxy_url: str | None,
     cookies: list[dict[str, Any]] | None = None,
-) -> tuple[Browser, BrowserContext, Page]:
+) -> tuple[Any, BrowserContext, Page]:
     settings = get_settings()
     chrome_path = detect_chrome_executable()
     launch_args = [
@@ -215,42 +247,53 @@ def _launch_headed_context(
     }
     if chrome_path:
         launch_kwargs["executable_path"] = chrome_path
-    proxy_cfg = _playwright_proxy_config(proxy_url)
+    proxy_cfg, bridge = _playwright_proxy_session(proxy_url)
     if proxy_cfg:
         launch_kwargs["proxy"] = proxy_cfg
 
-    browser = pw.chromium.launch(**launch_kwargs)
-    context = browser.new_context(
-        locale="en-US",
-        viewport={"width": 1365, "height": 900},
-    )
-    if cookies:
-        clean_cookies = []
-        for c in cookies:
-            if not c.get("name") or c.get("value") is None or not c.get("domain"):
-                continue
-            item: dict[str, Any] = {
-                "name": str(c["name"]),
-                "value": str(c["value"]),
-                "domain": str(c["domain"]),
-                "path": str(c.get("path") or "/"),
-                "secure": bool(c.get("secure", True)),
-            }
-            if c.get("httpOnly") is not None:
-                item["httpOnly"] = bool(c["httpOnly"])
-            if c.get("expires") is not None:
+    browser: Browser | None = None
+    try:
+        browser = pw.chromium.launch(**launch_kwargs)
+        context = browser.new_context(
+            locale="en-US",
+            viewport={"width": 1365, "height": 900},
+        )
+        if cookies:
+            clean_cookies = []
+            for c in cookies:
+                if not c.get("name") or c.get("value") is None or not c.get("domain"):
+                    continue
+                item: dict[str, Any] = {
+                    "name": str(c["name"]),
+                    "value": str(c["value"]),
+                    "domain": str(c["domain"]),
+                    "path": str(c.get("path") or "/"),
+                    "secure": bool(c.get("secure", True)),
+                }
+                if c.get("httpOnly") is not None:
+                    item["httpOnly"] = bool(c["httpOnly"])
+                if c.get("expires") is not None:
+                    try:
+                        item["expires"] = float(c["expires"])
+                    except (TypeError, ValueError):
+                        pass
+                clean_cookies.append(item)
+            if clean_cookies:
                 try:
-                    item["expires"] = float(c["expires"])
-                except (TypeError, ValueError):
+                    context.add_cookies(clean_cookies)
+                except Exception:
                     pass
-            clean_cookies.append(item)
-        if clean_cookies:
+        page = context.new_page()
+    except BaseException:
+        if browser is not None:
             try:
-                context.add_cookies(clean_cookies)
+                browser.close()
             except Exception:
                 pass
-    page = context.new_page()
-    return browser, context, page
+        if bridge is not None:
+            bridge.close()
+        raise
+    return _BrowserHandle(browser, bridge), context, page
 
 
 def _handle_manual_takeover(
